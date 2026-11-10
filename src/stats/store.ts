@@ -1,6 +1,14 @@
 import { clear, entries, get, set, setMany } from 'idb-keyval';
 import { DEFAULT_RT_TARGET_MS, migrateItemStats, type ItemStats } from './item-stats';
-import { MODES, MODE_IDS, type ModeId, type ModeSettings } from '../drill/modes';
+import { initialCourse, type CourseState } from '../drill/course';
+import {
+  MODES,
+  MODE_IDS,
+  type ModeId,
+  type ModeSettings,
+  type SessionLength,
+  type TimeLimit,
+} from '../drill/modes';
 import type { TuningId } from '../music/bass';
 import type { InputChannel } from '../audio/mic';
 import type { OpenStringResult } from '../audio/calibration';
@@ -26,8 +34,12 @@ export interface Settings {
   practiceInput: 'mic' | 'keyboard';
   /** Response time a note must beat to count as mastered, ms. */
   rtTargetMs: number;
+  /** How long a correct answer stays on screen before the next prompt, ms. */
+  holdCorrectMs: number;
+  /** Session options for the course. */
+  courseOptions: { length: SessionLength; timeLimit: TimeLimit };
   modes: Record<ModeId, ModeSettings>;
-  lastMode?: ModeId;
+  lastMode?: ModeId | 'course';
   /** Keyed by input device id ("default" when unknown). */
   inputs: Record<string, InputCalibration>;
 }
@@ -42,6 +54,8 @@ export function defaultSettings(): Settings {
     noteNames: 'letters',
     practiceInput: 'mic',
     rtTargetMs: DEFAULT_RT_TARGET_MS,
+    holdCorrectMs: 1500,
+    courseOptions: { length: 20, timeLimit: 0 },
     modes: Object.fromEntries(
       MODE_IDS.map((id) => [
         id,
@@ -63,6 +77,7 @@ export function migrateSettings(raw: unknown): Settings {
     ...r,
     version: SETTINGS_VERSION,
     inputs: { ...(r.inputs ?? {}) },
+    courseOptions: { ...base.courseOptions, ...(r.courseOptions ?? {}) },
     modes: Object.fromEntries(
       MODE_IDS.map((id) => [id, { ...base.modes[id], ...(r.modes?.[id] ?? {}) }]),
     ) as Record<ModeId, ModeSettings>,
@@ -95,7 +110,10 @@ const MAX_SESSIONS = 200;
 
 export interface SessionRecord {
   version: 1;
-  mode: ModeId;
+  /** 'course' for course sessions. */
+  mode: ModeId | 'course';
+  /** Course level index, for course sessions. */
+  level?: number;
   at: number;
   durationMs: number;
   total: number;
@@ -127,9 +145,12 @@ export async function saveSession(rec: SessionRecord): Promise<void> {
 
 // ---- Per-item stats: stats:v1:<mode>:<item> ----
 
-export const statsKey = (mode: ModeId, item: string) => `stats:v1:${mode}:${item}`;
+/** Stats live per free-practice mode, and under 'course' for the course. */
+export type StatsNamespace = ModeId | 'course';
 
-export async function loadStats(mode: ModeId): Promise<Record<string, ItemStats>> {
+export const statsKey = (mode: StatsNamespace, item: string) => `stats:v1:${mode}:${item}`;
+
+export async function loadStats(mode: StatsNamespace): Promise<Record<string, ItemStats>> {
   const out: Record<string, ItemStats> = {};
   try {
     const prefix = `stats:v1:${mode}:`;
@@ -144,11 +165,32 @@ export async function loadStats(mode: ModeId): Promise<Record<string, ItemStats>
   return out;
 }
 
-export async function saveStats(mode: ModeId, item: string, rec: ItemStats): Promise<void> {
+export async function saveStats(mode: StatsNamespace, item: string, rec: ItemStats): Promise<void> {
   try {
     await set(statsKey(mode, item), plainCopy(rec));
   } catch (err) {
     console.warn('Could not save stats', err);
+  }
+}
+
+// ---- Course position ----
+
+export const COURSE_KEY = 'course:v1';
+
+/** Raw stored course state; validate with migrateCourse (needs the level count). */
+export async function loadCourseRaw(): Promise<unknown> {
+  try {
+    return (await get(COURSE_KEY)) ?? initialCourse();
+  } catch {
+    return initialCourse();
+  }
+}
+
+export async function saveCourse(c: CourseState): Promise<void> {
+  try {
+    await set(COURSE_KEY, plainCopy(c));
+  } catch (err) {
+    console.warn('Could not save course', err);
   }
 }
 
@@ -162,6 +204,7 @@ export interface ExportFile {
   exportedAt: string;
   settings: Settings;
   sessions: SessionRecord[];
+  course?: unknown;
   /** Keyed by full storage key, e.g. "stats:v1:read:F#3". */
   stats: Record<string, ItemStats>;
 }
@@ -180,6 +223,7 @@ export async function exportAll(): Promise<ExportFile> {
     exportedAt: new Date().toISOString(),
     settings: await loadSettings(),
     sessions: await loadSessions(),
+    course: await loadCourseRaw(),
     stats,
   };
 }
@@ -211,6 +255,7 @@ export function parseImport(
       exportedAt: String(r.exportedAt ?? ''),
       settings: migrateSettings(r.settings),
       sessions: Array.isArray(r.sessions) ? r.sessions.slice(-MAX_SESSIONS) : [],
+      course: r.course ?? initialCourse(),
       stats,
     },
   };
@@ -230,6 +275,7 @@ export async function importAll(data: ExportFile): Promise<Settings> {
   await setMany([
     [SETTINGS_KEY, plainCopy(settings)],
     [SESSIONS_KEY, plainCopy(data.sessions)],
+    [COURSE_KEY, plainCopy(data.course ?? initialCourse())],
     ...Object.entries(data.stats).map(([k, v]) => [k, plainCopy(v)] as [string, ItemStats]),
   ]);
   return settings;

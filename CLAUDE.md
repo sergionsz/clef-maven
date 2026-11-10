@@ -1,7 +1,8 @@
 # Clef Maven (Bass Reading Trainer)
 
 Browser app that shows a note, listens to a real bass, and scores what is played.
-The full plan is in `Bass Reading Trainer — Implementation Plan.md`.
+The original plan is in `Bass Reading Trainer — Implementation Plan.md`; the course that is now
+the app's main path is in `Course plan.md` (it replaced two of the plan's M5 modes).
 
 ## Stack
 
@@ -27,13 +28,14 @@ No backend. Ask before adding dependencies beyond those in the plan.
   `staff.ts` (written pitch, staff position, ledger lines, VexFlow keys).
 - `src/drill/`: plain TS. `input.ts` (`InputSource`; `Mic` and `KeyboardSource` implement it),
   `engine.ts` (session state machine; inject `EngineDeps` for a fake clock in tests),
-  `modes.ts` (the three modes: `read`, `fret`, `octaves`; settings, defaults, `buildPool`), `selector.ts` (`RandomSelector`,
+  `course.ts` (course levels, note order, `levelItems`, `advance`), `modes.ts` (free-practice
+  mode `read`: settings, defaults, `buildReadPool`), `selector.ts` (`RandomSelector`,
   `AdaptiveSelector` which reads the stats object live), `results.ts` (session summary).
 - `src/stats/item-stats.ts`: pure per-item maths (EMA update, mastery, selection weight,
   merging spellings). `src/stats/store.ts`: IndexedDB keys `settings:v1`, `sessions:v1`,
   `stats:v1:<mode>:<item>`; every object versioned with a migration; JSON export/import.
 - `src/ui/`: Svelte screens; `app.svelte.ts` holds shared state. Hash routes:
-  `#/`, `#/check`, `#/play/read|fret|octaves`, `#/progress`, `#/settings`, `#/dev/record`, `#/dev/gallery`. `?debug` shows the detector overlay.
+  `#/`, `#/check`, `#/course`, `#/play/read`, `#/progress`, `#/settings`, `#/dev/record`, `#/dev/gallery`. `?debug` shows the detector overlay.
   `Staff.svelte` (VexFlow; takes `WrittenMidi`; colours read from CSS variables, re-rendered
   on theme change) and `Fretboard.svelte` (hand-written SVG; geometry in
   `fretboard-geometry.ts`; low string at the bottom; open-string marks left of the nut).
@@ -63,12 +65,13 @@ No backend. Ask before adding dependencies beyond those in the plan.
 
 ## Drill rules (engine.ts)
 
-- Every prompt has a list of target pitches; it is answered when all are played, any order
-  (one target in Read and play and Fretboard to staff; one per octave in Find every octave).
-  Stats keys: written note ("F#3"), position ("A1:5" = A string, fret 5) or pitch class ("F#").
-  Response time is stored per target found, so one mastery target fits all modes.
+- Every prompt has a list of target pitches; playing any one answers it (a course fretboard
+  prompt on a string that has the note twice in a combined region has two).
+- Stats keys: Read and play = written note ("F#3", namespace `read`); course =
+  `fb:<min>-<max>:<letter>:<open string>` or `clef:<min>-<max>:<written note>` (namespace
+  `course`). Course position is stored under `course:v1`.
 
-- Correct: next prompt after 400 ms. Wrong: ghost note, prompt stays; 2 misses or the time
+- Correct: the answer stays up for `settings.holdCorrectMs` (default 1.5 s). Wrong: ghost note, prompt stays; 2 misses or the time
   limit reveal the answer for 2 s and count as missed.
 - Events whose onset is before the prompt appeared are ignored (late detection, ringing notes).
 - Response time = prompt shown to the onset of the correct note.

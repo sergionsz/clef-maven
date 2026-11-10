@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ModeId, PoolItem } from '../../drill/modes';
+  import type { PoolItem } from '../../drill/modes';
   import type { Tuning } from '../../music/bass';
   import Fretboard from '../Fretboard.svelte';
   import type { ResultSummary } from '../../drill/results';
@@ -7,7 +7,7 @@
   import Staff from '../Staff.svelte';
 
   let {
-    mode,
+    display,
     tuning,
     fretCount,
     leftHanded,
@@ -19,7 +19,8 @@
     onAgain,
     onSetup,
   }: {
-    mode: ModeId;
+    /** How to show notes: on the staff, or as fretboard positions. */
+    display: 'staff' | 'positions';
     tuning: Tuning;
     fretCount: number;
     leftHanded: boolean;
@@ -81,11 +82,11 @@
     </p>
   {/if}
 
-  <div class="lists" class:wide={mode === 'fret'}>
+  <div class="lists" class:wide={display === 'positions'}>
     {#if summary.slowest.length}
       <section class="card">
-        <h2>Slowest {mode === 'fret' ? 'positions' : 'notes'}</h2>
-        {#if mode === 'fret'}
+        <h2>Slowest {display === 'positions' ? 'positions' : 'notes'}</h2>
+        {#if display === 'positions'}
           <Fretboard
             {tuning}
             {fretCount}
@@ -96,14 +97,6 @@
               label: (x.responseMs / 1000).toFixed(1),
             }))}
           />
-        {:else if mode === 'octaves'}
-          <ul class="names">
-            {#each summary.slowest as x, i (i)}
-              <li>
-                <strong>{nameOf(x.item)}</strong> <span class="muted">{sec(x.responseMs)}</span>
-              </li>
-            {/each}
-          </ul>
         {:else}
           <Staff
             notes={summary.slowest.map((x) => ({
@@ -119,7 +112,7 @@
     {#if missed.length}
       <section class="card">
         <h2>Missed</h2>
-        {#if mode === 'fret'}
+        {#if display === 'positions'}
           <Fretboard
             {tuning}
             {fretCount}
@@ -130,12 +123,6 @@
               label: nameOf(p),
             }))}
           />
-        {:else if mode === 'octaves'}
-          <ul class="names">
-            {#each missed as p (p.key)}
-              <li><strong class="bad">{nameOf(p)}</strong></li>
-            {/each}
-          </ul>
         {:else}
           <Staff
             notes={missed.map((p) => ({
@@ -200,18 +187,6 @@
   }
   .lists.wide {
     grid-template-columns: 1fr;
-  }
-  .names {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem 1.5rem;
-  }
-  .names strong {
-    font-size: 1.6rem;
-    margin-right: 0.25rem;
   }
   .actions {
     display: flex;

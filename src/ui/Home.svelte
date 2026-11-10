@@ -1,48 +1,73 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { go, href } from './router.svelte';
   import { app, calibration, startMic, tuning } from './app.svelte';
-  import { MODES, MODE_IDS } from '../drill/modes';
+  import { MODES } from '../drill/modes';
+  import {
+    courseLevels,
+    lettersFor,
+    migrateCourse,
+    regionLabel,
+    stageLabel,
+    type CourseState,
+  } from '../drill/course';
+  import { loadCourseRaw } from '../stats/store';
+  import { displayName } from '../music/note';
 
   const cal = $derived(calibration());
   const calibrated = $derived(cal.noiseFloorDb !== undefined && cal.openStrings !== undefined);
-  const mode = $derived(app.settings.lastMode ?? 'read');
-  const s = $derived(app.settings.modes[mode]);
-  const nStrings = $derived(s.strings.filter((i) => i < tuning().strings.length).length);
-  const summary = $derived(
-    [
-      nStrings === tuning().strings.length ? 'all strings' : `${nStrings} strings`,
-      `frets ${s.fretMin}–${s.fretMax}`,
-      s.accidentals,
-      s.length === 'time5' ? '5 minutes' : `${s.length} prompts`,
-    ].join(', '),
+  const levels = $derived(courseLevels(app.settings.fretCount));
+  let course = $state<CourseState | null>(null);
+
+  onMount(async () => {
+    course = migrateCourse(await loadCourseRaw(), levels.length);
+  });
+
+  const level = $derived(course ? levels[course.level] : undefined);
+  const PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 } as const;
+  const notes = $derived(
+    course
+      ? lettersFor(course)
+          .map((l) => displayName(48 + PC[l], { names: app.settings.noteNames, octave: false }))
+          .join(' ')
+      : '',
   );
+  const fresh = $derived(!course || (course.level === 0 && course.introduced === 1));
 
   async function quickStart() {
     // Start the mic inside the click so the browser allows audio.
     if (app.settings.practiceInput === 'mic') await startMic();
     app.autoStart = true;
-    go(mode);
+    go('course');
   }
 </script>
 
 <section class="hero">
-  <h1>Read bass clef by playing it</h1>
-  <p class="muted">The app shows a note, listens to your bass, and checks what you play.</p>
+  <h1>Learn the fretboard, then the bass clef</h1>
+  <p class="muted">
+    Play notes on your bass and the app listens. You start with one note in one region of the neck;
+    new notes and regions open up as you master them.
+  </p>
   <div class="actions">
-    <button class="primary cta" onclick={quickStart}>Start {MODES[mode].label}</button>
-    <a href={href(mode)}>Settings</a>
+    <button class="primary cta" onclick={quickStart}>
+      {fresh ? 'Start the course' : 'Continue the course'}
+    </button>
+    <a href={href('course')}>Course overview</a>
   </div>
-  <p class="muted small">{summary} · {tuning().label}</p>
+  {#if level}
+    <p class="muted small">
+      {stageLabel(level.stage)} · {regionLabel(level.region)} · notes: {notes} · {tuning().label}
+    </p>
+  {/if}
   {#if app.micError}<p class="bad">{app.micError}</p>{/if}
 </section>
 
+<h2 class="section">Free practice</h2>
 <div class="cards">
-  {#each MODE_IDS as id (id)}
-    <a class="card mode" href={href(id)}>
-      <h2>{MODES[id].label}</h2>
-      <p class="muted">{MODES[id].description}</p>
-    </a>
-  {/each}
+  <a class="card mode" href={href('read')}>
+    <h2>{MODES.read.label}</h2>
+    <p class="muted">{MODES.read.description} You choose the strings and frets.</p>
+  </a>
   <a class="card mode" href={href('check')}>
     <h2>Input check</h2>
     <p class="muted">
@@ -79,6 +104,11 @@
   }
   .small {
     font-size: 0.9rem;
+  }
+  h2.section {
+    font-size: 0.95rem;
+    color: var(--muted);
+    margin: 0 0 0.5rem;
   }
   .cards {
     display: grid;

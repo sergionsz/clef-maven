@@ -109,6 +109,19 @@
         </select>
       </label>
     </div>
+    <div class="fields">
+      <label>
+        Keep a correct answer on screen for
+        <select
+          value={app.settings.holdCorrectMs}
+          onchange={(e) => updateSettings((s) => (s.holdCorrectMs = Number(e.currentTarget.value)))}
+        >
+          {#each [800, 1500, 2500, 4000] as ms (ms)}
+            <option value={ms}>{ms / 1000} s</option>
+          {/each}
+        </select>
+      </label>
+    </div>
     <p class="muted small">
       A note counts as mastered after 5 tries with 90% accuracy and a typical response time under
       this target. Slower notes come up more often.

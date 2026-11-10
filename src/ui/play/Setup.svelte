@@ -27,15 +27,7 @@
   const fretCount = $derived(app.settings.fretCount);
   const names = $derived(app.settings.noteNames);
   const pool = $derived(buildPool(mode, t, s));
-  const noun = $derived(
-    mode === 'fret'
-      ? pool.length === 1
-        ? 'position'
-        : 'positions'
-      : pool.length === 1
-        ? 'note'
-        : 'notes',
-  );
+  const noun = $derived(pool.length === 1 ? 'note' : 'notes');
   const activeStrings = $derived(s.strings.filter((i) => i < t.strings.length));
   const cal = $derived(calibration());
   const octaveTrouble = $derived(cal.openStrings?.results.some((r) => r !== 'ok') ?? false);
@@ -203,7 +195,7 @@
     {/if}
 
     <fieldset>
-      <legend>{mode === 'octaves' ? 'Time per note name' : 'Time per note'}</legend>
+      <legend>Time per note</legend>
       <div class="seg">
         {#each timeLimits as [v, label] (v)}
           <button
@@ -251,22 +243,7 @@
       <h2>{pool.length} {noun} in play</h2>
       {#if !pool.length}
         <p class="bad">Nothing matches. Widen the fret range or add strings.</p>
-      {:else if mode === 'octaves'}
-        <ul class="pcs">
-          {#each pool as p (p.key)}
-            <li>
-              <strong
-                >{displayName(p.midi, {
-                  names,
-                  prefer: p.pref === 'flats' ? 'flat' : 'sharp',
-                  octave: false,
-                })}</strong
-              >
-              <span class="muted">{p.targets.length} octaves</span>
-            </li>
-          {/each}
-        </ul>
-      {:else if mode === 'read'}
+      {:else}
         <Staff notes={pool.map((p) => ({ midi: p.written, pref: p.pref }))} scale={1.1} />
       {/if}
       <Fretboard
@@ -275,9 +252,6 @@
         leftHanded={app.settings.leftHanded}
         range={{ min: s.fretMin, max: s.fretMax }}
         {activeStrings}
-        marks={mode === 'fret'
-          ? pool.map((p) => ({ ...p.position!, kind: 'answer' as const }))
-          : []}
       />
     </div>
   </div>
@@ -377,17 +351,5 @@
   }
   .preview p {
     margin: 0;
-  }
-  .pcs {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem 1.25rem;
-  }
-  .pcs strong {
-    font-size: 1.4rem;
-    margin-right: 0.3rem;
   }
 </style>

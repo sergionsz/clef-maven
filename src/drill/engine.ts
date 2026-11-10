@@ -16,7 +16,7 @@ export const browserDeps: EngineDeps = {
   },
 };
 
-/** A prompt: answered once every target pitch has been played (any order). */
+/** A prompt: answered by playing any one of its target pitches. */
 export interface Prompted {
   key: string;
   targets: readonly SoundingMidi[];
@@ -48,7 +48,7 @@ export interface Attempt<T> {
   /** Right letter, wrong octave, accepted under octave-lenient scoring. */
   octaveSlip: boolean;
   timedOut: boolean;
-  /** Targets played before the prompt ended. */
+  /** The target that answered it, if any. */
   found: SoundingMidi[];
 }
 
@@ -60,7 +60,7 @@ export interface EngineState<T> {
   deadline: number | null;
   /** Last wrong note played for the current prompt. */
   ghost: SoundingMidi | null;
-  /** Targets of the current prompt already played. */
+  /** The target that answered the current prompt (empty until answered). */
   found: SoundingMidi[];
   misses: number;
   streak: number;
@@ -105,6 +105,11 @@ export class SessionEngine<T extends Prompted> {
     };
   }
 
+  /** Replaces the pool from the next prompt on (e.g. the course added a note). */
+  setPool(pool: readonly T[]): void {
+    if (pool.length) this.cfg.pool = pool;
+  }
+
   onChange(fn: (s: EngineState<T>) => void): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
@@ -132,12 +137,8 @@ export class SessionEngine<T extends Prompted> {
     if (ev.onsetTime < s.shownAt) return;
     const targets = s.current.targets;
     if (targets.includes(ev.midi)) {
-      // A target already found (e.g. plucked again) is neither progress nor a mistake.
-      if (s.found.includes(ev.midi)) return;
-      s.found = [...s.found, ev.midi];
-      if (s.found.length === targets.length) {
-        this.finish('correct', Math.max(0, ev.onsetTime - s.shownAt), false, false);
-      } else this.emit();
+      s.found = [ev.midi];
+      this.finish('correct', Math.max(0, ev.onsetTime - s.shownAt), false, false);
       return;
     }
     const single = targets.length === 1 ? targets[0]! : null;

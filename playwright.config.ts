@@ -6,6 +6,8 @@ const fakeWav = path.join(import.meta.dirname, 'e2e', '.tmp', 'a1-plucks.wav');
 export default defineConfig({
   testDir: 'e2e',
   retries: process.env.CI ? 1 : 0,
+  // Correct answers stay up 1.5 s, so a 20-note session takes about half a minute.
+  timeout: 90_000,
   globalSetup: './e2e/global-setup.ts',
   use: { baseURL: 'http://localhost:4173' },
   webServer: {

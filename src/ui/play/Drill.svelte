@@ -27,6 +27,7 @@
   let mastered = $state(0);
   let poolKeys: string[] = [];
   let stats: Record<string, ItemStats> = {};
+  let currentPool = $state.raw<PoolItem[]>([]);
 
   let engine: SessionEngine<PoolItem> | null = null;
   let keyboard: KeyboardSource | null = null;
@@ -67,6 +68,7 @@
 
     stats = await loadStats(mode);
     poolKeys = pool.map((p) => p.key);
+    currentPool = pool;
     const rtTarget = app.settings.rtTargetMs;
     let recorded = 0;
 
@@ -77,6 +79,7 @@
       timeLimitMs: settings.timeLimit * 1000,
       octaveLenient: MODES[mode].fields.includes('octaveLenient') && settings.octaveLenient,
       maxMisses: MODES[mode].maxMisses,
+      nextDelayMs: app.settings.holdCorrectMs,
     });
     engine = eng;
     cleanup.push(source.onEvent((e) => eng.input(e)));
@@ -151,9 +154,12 @@
 
 {#if screen === 'session' && view}
   <Session
-    {mode}
+    prompt="staff"
     {view}
-    settings={app.settings.modes[mode]}
+    pool={currentPool}
+    range={{ min: app.settings.modes[mode].fretMin, max: app.settings.modes[mode].fretMax }}
+    strings={app.settings.modes[mode].strings}
+    timeLimit={app.settings.modes[mode].timeLimit}
     tuning={tuning()}
     fretCount={app.settings.fretCount}
     leftHanded={app.settings.leftHanded}
@@ -163,7 +169,7 @@
   />
 {:else if screen === 'results' && summary}
   <Results
-    {mode}
+    display="staff"
     tuning={tuning()}
     fretCount={app.settings.fretCount}
     leftHanded={app.settings.leftHanded}

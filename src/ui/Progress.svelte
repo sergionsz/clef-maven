@@ -2,15 +2,8 @@
   import { onMount } from 'svelte';
   import { loadSessions, loadStats, type SessionRecord } from '../stats/store';
   import { mergeStats, spellingKeys, weight, type ItemStats } from '../stats/item-stats';
-  import {
-    displayName,
-    noteName,
-    pitchClass,
-    pitchClassName,
-    sounding,
-    type WrittenMidi,
-  } from '../music/note';
-  import { MODES, MODE_IDS, positionKey, type ModeId } from '../drill/modes';
+  import { displayName, noteName, pitchClass, sounding, type WrittenMidi } from '../music/note';
+  import { MODES } from '../drill/modes';
   import { toWritten } from '../music/staff';
   import { app, tuning } from './app.svelte';
   import { href } from './router.svelte';
@@ -26,23 +19,24 @@
   import Fretboard, { type FretMark } from './Fretboard.svelte';
   import Staff, { type StaffNote } from './Staff.svelte';
 
-  let statsBy = $state.raw<Record<ModeId, Record<string, ItemStats>>>({
-    read: {},
-    fret: {},
-    octaves: {},
-  });
+  type Tab = 'course' | 'read';
+  const TABS: { id: Tab; label: string }[] = [
+    { id: 'course', label: 'Course' },
+    { id: 'read', label: MODES.read.label },
+  ];
+
+  let statsBy = $state.raw<Record<Tab, Record<string, ItemStats>>>({ course: {}, read: {} });
   let allSessions = $state.raw<SessionRecord[]>([]);
   let loaded = $state(false);
-  let mode = $state<ModeId>(app.settings.lastMode ?? 'read');
+  let mode = $state<Tab>(app.settings.lastMode === 'read' ? 'read' : 'course');
 
   onMount(async () => {
-    const [read, fret, octaves, sessions] = await Promise.all([
+    const [course, read, sessions] = await Promise.all([
+      loadStats('course'),
       loadStats('read'),
-      loadStats('fret'),
-      loadStats('octaves'),
       loadSessions(),
     ]);
-    statsBy = { read, fret, octaves };
+    statsBy = { course, read };
     allSessions = sessions;
     loaded = true;
   });
@@ -50,32 +44,75 @@
   const stats = $derived(statsBy[mode]);
   const sessions = $derived(allSessions.filter((r) => (r.mode ?? 'read') === mode));
 
+  /** Course keys: "fb:<min>-<max>:<letter>:<open string>" and "clef:<min>-<max>:<written>". */
+  interface CourseKey {
+    stage: 'fb' | 'clef';
+    min: number;
+    max: number;
+    rest: string[];
+  }
+  function parseCourseKey(key: string): CourseKey | null {
+    const [stage, range, ...rest] = key.split(':');
+    const m = /^(\d+)-(\d+)$/.exec(range ?? '');
+    if ((stage !== 'fb' && stage !== 'clef') || !m) return null;
+    return { stage, min: Number(m[1]), max: Number(m[2]), rest };
+  }
+
   const t = $derived(tuning());
   const rt = $derived(app.settings.rtTargetMs);
   const names = $derived(app.settings.noteNames);
   const fretCount = $derived(app.settings.fretCount);
 
-  /** Stats for a written pitch, merging its sharp and flat spellings. */
+  /** Stats for a written pitch, merging spellings (and, in the course, every region). */
   function pitchStats(w: WrittenMidi): ItemStats | undefined {
-    return mergeStats(spellingKeys(w).map((k) => stats[k]));
+    const spellings = spellingKeys(w);
+    if (mode === 'read') return mergeStats(spellings.map((k) => stats[k]));
+    return mergeStats(
+      Object.entries(stats)
+        .filter(([k]) => {
+          const c = parseCourseKey(k);
+          return c?.stage === 'clef' && spellings.includes(c.rest[0] ?? '');
+        })
+        .map(([, v]) => v),
+    );
   }
 
-  /** Stats behind one fretboard position, for the current mode. */
+  /**
+   * Stats behind one fretboard position. Course: fretboard-stage prompts for that note on
+   * that string, from every region that includes the fret.
+   */
   function positionStats(string: number, fret: number): ItemStats | undefined {
-    const m = sounding(t.strings[string]! + fret);
-    if (mode === 'fret') return stats[positionKey(t, { string, fret })];
-    if (mode === 'octaves') {
-      const keys = [...new Set([pitchClassName(m, 'sharp'), pitchClassName(m, 'flat')])];
-      return mergeStats(keys.map((k) => stats[k]));
-    }
-    return pitchStats(toWritten(m));
+    const open = t.strings[string]!;
+    const m = sounding(open + fret);
+    if (mode === 'read') return pitchStats(toWritten(m));
+    const name = noteName(m);
+    if (name.includes('#')) return undefined;
+    const letter = name.replace(/-?\d+$/, '');
+    return mergeStats(
+      Object.entries(stats)
+        .filter(([k]) => {
+          const c = parseCourseKey(k);
+          return (
+            c?.stage === 'fb' &&
+            c.rest[0] === letter &&
+            c.rest[1] === noteName(open) &&
+            fret >= c.min &&
+            fret <= c.max
+          );
+        })
+        .map(([, v]) => v),
+    );
   }
 
-  /** "E1:3" -> "E string, fret 3"; other keys: note names with ♯ and ♭. */
+  /** Readable label for a stats key. */
   function labelKey(key: string): string {
-    if (mode !== 'fret') return prettyKey(key);
-    const [open, fret] = key.split(':');
-    return `${prettyKey(open!).replace(/-?\d+$/, '')} string, fret ${fret}`;
+    const c = parseCourseKey(key);
+    if (!c) return prettyKey(key);
+    const where = `frets ${c.min}–${c.max}`;
+    if (c.stage === 'fb') {
+      return `${c.rest[0]} on ${(c.rest[1] ?? '').replace(/-?\d+$/, '')} string, ${where}`;
+    }
+    return `${prettyKey(c.rest[0] ?? '')} on the staff, ${where}`;
   }
 
   const marks = $derived.by((): FretMark[] => {
@@ -144,20 +181,22 @@
 <p class="muted">{t.label}</p>
 
 <div class="tabs" role="tablist" aria-label="Practice mode">
-  {#each MODE_IDS as id (id)}
+  {#each TABS as tab (tab.id)}
     <button
       role="tab"
-      aria-selected={mode === id}
-      class:on={mode === id}
-      onclick={() => (mode = id)}>{MODES[id].label}</button
+      aria-selected={mode === tab.id}
+      class:on={mode === tab.id}
+      onclick={() => (mode = tab.id)}>{tab.label}</button
     >
   {/each}
 </div>
 
 {#if loaded && seen.length === 0}
   <div class="card empty">
-    <p>No {MODES[mode].label} practice recorded yet.</p>
-    <a class="primary-link" href={href(mode)}>Start {MODES[mode].label}</a>
+    <p>No {mode === 'course' ? 'course' : MODES.read.label} practice recorded yet.</p>
+    <a class="primary-link" href={href(mode)}
+      >{mode === 'course' ? 'Start the course' : `Start ${MODES.read.label}`}</a
+    >
   </div>
 {:else if loaded}
   <div class="tiles">
@@ -188,10 +227,9 @@
     </div>
     <Fretboard tuning={t} {fretCount} leftHanded={app.settings.leftHanded} {marks} />
     <p class="muted small">
-      {#if mode === 'fret'}
-        Each position has its own record in this mode. Hover a dot for details.
-      {:else if mode === 'octaves'}
-        Every position of a note name shares its colour. Hover a dot for details.
+      {#if mode === 'course'}
+        From the fretboard stage: each note on each string, across the regions you have practised.
+        Hover a dot for details.
       {:else}
         The microphone cannot tell strings apart, so every position of the same pitch shares its
         colour. Hover a dot for details.
@@ -199,23 +237,15 @@
     </p>
   </section>
 
-  {#if mode === 'read'}
-    <section class="card">
-      <h2>On the staff</h2>
-      {#each staffRows as row, i (i)}
-        <Staff notes={row} scale={1.2} />
-      {/each}
-    </section>
-  {:else if mode === 'octaves'}
-    <section class="card">
-      <h2>Note names</h2>
-      <ul class="pcs">
-        {#each seen as [key, st] (key)}
-          <li class="heat-{heatOf(st, rt)}" title={describeStats(st)}>{prettyKey(key)}</li>
-        {/each}
-      </ul>
-    </section>
-  {/if}
+  <section class="card">
+    <h2>On the staff</h2>
+    {#if mode === 'course'}
+      <p class="muted small top">From the clef stage.</p>
+    {/if}
+    {#each staffRows as row, i (i)}
+      <Staff notes={row} scale={1.2} />
+    {/each}
+  </section>
 
   <div class="two">
     <section class="card">
@@ -232,9 +262,7 @@
             {/each}
           </tbody>
         </table>
-        <p class="muted small">
-          {mode === 'read' ? 'Written pitch. ' : ''}These come up more often in your sessions.
-        </p>
+        <p class="muted small">These come up more often in your sessions.</p>
       {:else}
         <p class="muted">Nothing stands out yet.</p>
       {/if}
@@ -332,6 +360,9 @@
   .heat-new {
     color: var(--text);
   }
+  .top {
+    margin: 0 0 0.5rem;
+  }
   .small {
     font-size: 0.85rem;
     margin: 0.5rem 0 0;
@@ -369,16 +400,6 @@
     border-color: var(--accent);
     color: var(--accent-text);
     font-weight: 600;
-  }
-  .pcs {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem 1.5rem;
-    font-size: 1.8rem;
-    font-weight: 700;
   }
   .empty {
     display: grid;
