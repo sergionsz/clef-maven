@@ -23,11 +23,12 @@
     <li>Fretboard to staff</li>
     <li>Find every octave</li>
   </ul>
-  <p class="muted">Coming next. Detection is being tested on a real bass first (milestone 1).</p>
+  <p class="muted">Coming next (milestone 3).</p>
 </section>
 
 <section class="dev">
   <a href={href('record')}>Record test clips</a>
+  <a href={href('gallery')}>Staff and fretboard gallery</a>
   <a href="?debug#/check">Input check with debug overlay</a>
 </section>
 

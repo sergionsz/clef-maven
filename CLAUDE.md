@@ -23,10 +23,14 @@ No backend. Ask before adding dependencies beyond those in the plan.
   `analyzer.ts` (ring buffer, 4096 window, 1024 hop) runs `detector.ts` (gate, pitchy,
   octave check) then `stabilizer.ts` (onsets to `NoteEvent`s). `mic.ts` wires the browser
   side and maps times onto `performance.now()`.
-- `src/music/`: plain TS. `note.ts` (MIDI, names), `bass.ts` (tunings, positions).
+- `src/music/`: plain TS. `note.ts` (MIDI, names), `bass.ts` (tunings, positions),
+  `staff.ts` (written pitch, staff position, ledger lines, VexFlow keys).
 - `src/stats/store.ts`: settings and stats in IndexedDB, versioned with a migration function.
 - `src/ui/`: Svelte screens; `app.svelte.ts` holds shared state. Hash routes:
-  `#/`, `#/check`, `#/dev/record`. `?debug` shows the detector overlay.
+  `#/`, `#/check`, `#/dev/record`, `#/dev/gallery`. `?debug` shows the detector overlay.
+  `Staff.svelte` (VexFlow; takes `WrittenMidi`; colours read from CSS variables, re-rendered
+  on theme change) and `Fretboard.svelte` (hand-written SVG; geometry in
+  `fretboard-geometry.ts`; low string at the bottom; open-string marks left of the nut).
 - `test/`: Vitest. `synth.ts` generates plucked tones; `fixtures/audio/*.wav` are real clips
   named `<note>_<position>_<input>[_n].wav` (sharps as `s`, e.g. `Fs1_E2_phone.wav`).
 
@@ -35,10 +39,12 @@ No backend. Ask before adding dependencies beyond those in the plan.
 - Every pitch is a MIDI number of the sound the bass makes (`SoundingMidi`). Open low E is
   28 (E1, 41.2 Hz); 5-string low B is 23 (B0).
 - The staff shows it one octave higher (`WrittenMidi`). `toWritten(m) = m + 12` in
-  `music/staff.ts` (added in M2) is the only conversion. Audio code never uses `WrittenMidi`; staff code
+  `music/staff.ts` is the only conversion. Audio code never uses `WrittenMidi`; staff code
   never uses `SoundingMidi`.
 - f = 440 × 2^((m − 69) / 12). Octave numbers are scientific pitch (C4 = 60).
 - Tunings are arrays of open-string `SoundingMidi`, low string first (index 0).
+- Staff position = diatonic steps above the bottom line (written G2 = 0): E2 = -2 (first
+  ledger below), A3 = 8 (top line), C4 = 10 (first ledger above). Even = line, odd = space.
 
 ## Detection notes
 

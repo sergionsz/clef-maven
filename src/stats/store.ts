@@ -15,6 +15,8 @@ export interface InputCalibration {
 export interface Settings {
   version: typeof SETTINGS_VERSION;
   tuning: TuningId;
+  fretCount: 20 | 21 | 24;
+  leftHanded: boolean;
   deviceId?: string;
   channel: InputChannel;
   noteNames: 'letters' | 'solfege';
@@ -26,6 +28,8 @@ export function defaultSettings(): Settings {
   return {
     version: SETTINGS_VERSION,
     tuning: 'standard4',
+    fretCount: 20,
+    leftHanded: false,
     channel: 'mix',
     noteNames: 'letters',
     inputs: {},

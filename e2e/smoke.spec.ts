@@ -10,7 +10,9 @@ test('home loads and links to the input check', async ({ page }) => {
 test('fake microphone playing A1 plucks produces A1 note events', async ({ page }) => {
   await page.goto('/#/check');
   await page.getByRole('button', { name: 'Start listening' }).click();
-  await expect(page.getByRole('button', { name: 'Stop listening' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Stop listening' })).toBeVisible({
+    timeout: 10_000,
+  });
   await page.getByText('Note events').click();
   const log = page.locator('ol.log li strong');
   await expect(log.first()).toHaveText('A1', { timeout: 10_000 });

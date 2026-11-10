@@ -1,9 +1,10 @@
-export type Route = 'home' | 'check' | 'record';
+export type Route = 'home' | 'check' | 'record' | 'gallery';
 
 function parse(hash: string): Route {
   const path = hash.replace(/^#/, '') || '/';
   if (path === '/check') return 'check';
   if (path === '/dev/record') return 'record';
+  if (path === '/dev/gallery') return 'gallery';
   return 'home';
 }
 
@@ -15,6 +16,13 @@ if (typeof window !== 'undefined') {
   window.addEventListener('hashchange', () => (router.route = parse(location.hash)));
 }
 
+const PATHS: Record<Route, string> = {
+  home: '#/',
+  check: '#/check',
+  record: '#/dev/record',
+  gallery: '#/dev/gallery',
+};
+
 export function href(route: Route): string {
-  return route === 'home' ? '#/' : route === 'check' ? '#/check' : '#/dev/record';
+  return PATHS[route];
 }

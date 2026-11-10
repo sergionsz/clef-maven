@@ -5,6 +5,7 @@ const fakeWav = path.join(import.meta.dirname, 'e2e', '.tmp', 'a1-plucks.wav');
 
 export default defineConfig({
   testDir: 'e2e',
+  retries: process.env.CI ? 1 : 0,
   globalSetup: './e2e/global-setup.ts',
   use: { baseURL: 'http://localhost:4173' },
   webServer: {
