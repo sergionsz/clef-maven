@@ -2,7 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { SessionEngine, type EngineState } from '../../drill/engine';
   import { KeyboardSource, type InputSource } from '../../drill/input';
-  import { buildReadPool, type PoolItem } from '../../drill/modes';
+  import { MODES, buildPool, type ModeId, type PoolItem } from '../../drill/modes';
   import { AdaptiveSelector } from '../../drill/selector';
   import { summarize, type ResultSummary } from '../../drill/results';
   import { loadStats, saveSession, saveStats } from '../../stats/store';
@@ -11,6 +11,9 @@
   import Setup from './Setup.svelte';
   import Session from './Session.svelte';
   import Results from './Results.svelte';
+  import { holdWakeLock } from '../wake-lock';
+
+  let { mode }: { mode: ModeId } = $props();
 
   type Screen = 'setup' | 'session' | 'results';
   let screen = $state<Screen>('setup');
@@ -39,10 +42,10 @@
 
   async function start() {
     error = '';
-    const settings = app.settings.modes.read;
-    const pool = buildReadPool(tuning(), settings);
+    const settings = app.settings.modes[mode];
+    const pool = buildPool(mode, tuning(), settings);
     if (!pool.length) {
-      error = 'No notes match these settings.';
+      error = 'Nothing matches these settings.';
       return;
     }
 
@@ -62,7 +65,7 @@
       source = app.mic;
     }
 
-    stats = await loadStats('read');
+    stats = await loadStats(mode);
     poolKeys = pool.map((p) => p.key);
     const rtTarget = app.settings.rtTargetMs;
     let recorded = 0;
@@ -72,7 +75,8 @@
       selector: new AdaptiveSelector(stats, rtTarget),
       length: settings.length,
       timeLimitMs: settings.timeLimit * 1000,
-      octaveLenient: settings.octaveLenient,
+      octaveLenient: MODES[mode].fields.includes('octaveLenient') && settings.octaveLenient,
+      maxMisses: MODES[mode].maxMisses,
     });
     engine = eng;
     cleanup.push(source.onEvent((e) => eng.input(e)));
@@ -83,18 +87,24 @@
           const a = s.attempts[recorded]!;
           const rec = updateStats(
             stats[a.item.key],
-            { correct: a.result === 'correct', responseMs: a.responseMs, octaveSlip: a.octaveSlip },
+            {
+              correct: a.result === 'correct',
+              // Per note found, so one response-time target fits every mode.
+              responseMs: a.responseMs === null ? null : a.responseMs / a.item.targets.length,
+              octaveSlip: a.octaveSlip,
+            },
             Date.now(),
           );
           stats[a.item.key] = rec;
-          saveStats('read', a.item.key, rec);
+          saveStats(mode, a.item.key, rec);
         }
         view = { ...s, attempts: [...s.attempts] };
         if (s.phase === 'done') finish(s);
       }),
     );
     stoppedEarly = false;
-    await updateSettings((st) => (st.lastMode = 'read'));
+    await updateSettings((st) => (st.lastMode = mode));
+    cleanup.push(holdWakeLock());
     screen = 'session';
     eng.start();
   }
@@ -109,7 +119,7 @@
     if (s.attempts.length > 0) {
       saveSession({
         version: 1,
-        mode: 'read',
+        mode,
         at: Date.now(),
         durationMs: performance.now() - s.startedAt,
         total: summary.total,
@@ -141,8 +151,9 @@
 
 {#if screen === 'session' && view}
   <Session
+    {mode}
     {view}
-    settings={app.settings.modes.read}
+    settings={app.settings.modes[mode]}
     tuning={tuning()}
     fretCount={app.settings.fretCount}
     leftHanded={app.settings.leftHanded}
@@ -152,6 +163,10 @@
   />
 {:else if screen === 'results' && summary}
   <Results
+    {mode}
+    tuning={tuning()}
+    fretCount={app.settings.fretCount}
+    leftHanded={app.settings.leftHanded}
     {summary}
     {bestStreak}
     {stoppedEarly}
@@ -161,5 +176,5 @@
     onSetup={() => (screen = 'setup')}
   />
 {:else}
-  <Setup onStart={start} {error} />
+  <Setup {mode} onStart={start} {error} />
 {/if}

@@ -16,7 +16,13 @@ export const browserDeps: EngineDeps = {
   },
 };
 
-export interface EngineConfig<T extends { key: string; midi: SoundingMidi }> {
+/** A prompt: answered once every target pitch has been played (any order). */
+export interface Prompted {
+  key: string;
+  targets: readonly SoundingMidi[];
+}
+
+export interface EngineConfig<T extends Prompted> {
   pool: readonly T[];
   selector: Selector<T>;
   length: SessionLength;
@@ -42,6 +48,8 @@ export interface Attempt<T> {
   /** Right letter, wrong octave, accepted under octave-lenient scoring. */
   octaveSlip: boolean;
   timedOut: boolean;
+  /** Targets played before the prompt ended. */
+  found: SoundingMidi[];
 }
 
 export interface EngineState<T> {
@@ -52,6 +60,8 @@ export interface EngineState<T> {
   deadline: number | null;
   /** Last wrong note played for the current prompt. */
   ghost: SoundingMidi | null;
+  /** Targets of the current prompt already played. */
+  found: SoundingMidi[];
   misses: number;
   streak: number;
   bestStreak: number;
@@ -65,7 +75,7 @@ export interface EngineState<T> {
 
 export const TIMED_SESSION_MS = 5 * 60 * 1000;
 
-export class SessionEngine<T extends { key: string; midi: SoundingMidi }> {
+export class SessionEngine<T extends Prompted> {
   state: EngineState<T>;
   private cfg: Required<EngineConfig<T>>;
   private deps: EngineDeps;
@@ -84,6 +94,7 @@ export class SessionEngine<T extends { key: string; midi: SoundingMidi }> {
       shownAt: 0,
       deadline: null,
       ghost: null,
+      found: [],
       misses: 0,
       streak: 0,
       bestStreak: 0,
@@ -119,11 +130,20 @@ export class SessionEngine<T extends { key: string; midi: SoundingMidi }> {
     if (s.phase !== 'prompt' || !s.current) return;
     // A note plucked before this prompt appeared (late detection, or still ringing) is not an answer.
     if (ev.onsetTime < s.shownAt) return;
-    const target = s.current.midi;
-    const exact = ev.midi === target;
-    const slip = !exact && this.cfg.octaveLenient && (ev.midi - target) % 12 === 0;
-    if (exact || slip) {
-      this.finish('correct', Math.max(0, ev.onsetTime - s.shownAt), slip, false);
+    const targets = s.current.targets;
+    if (targets.includes(ev.midi)) {
+      // A target already found (e.g. plucked again) is neither progress nor a mistake.
+      if (s.found.includes(ev.midi)) return;
+      s.found = [...s.found, ev.midi];
+      if (s.found.length === targets.length) {
+        this.finish('correct', Math.max(0, ev.onsetTime - s.shownAt), false, false);
+      } else this.emit();
+      return;
+    }
+    const single = targets.length === 1 ? targets[0]! : null;
+    if (single !== null && this.cfg.octaveLenient && (ev.midi - single) % 12 === 0) {
+      s.found = [single];
+      this.finish('correct', Math.max(0, ev.onsetTime - s.shownAt), true, false);
       return;
     }
     s.ghost = ev.midi;
@@ -149,6 +169,7 @@ export class SessionEngine<T extends { key: string; midi: SoundingMidi }> {
     s.phase = 'prompt';
     s.shownAt = now;
     s.ghost = null;
+    s.found = [];
     s.misses = 0;
     this.wrong = [];
     s.deadline = this.cfg.timeLimitMs > 0 ? now + this.cfg.timeLimitMs : null;
@@ -179,6 +200,7 @@ export class SessionEngine<T extends { key: string; midi: SoundingMidi }> {
       wrong: [...this.wrong],
       octaveSlip,
       timedOut,
+      found: [...s.found],
     });
     if (result === 'correct') {
       s.streak++;

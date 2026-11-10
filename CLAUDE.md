@@ -27,13 +27,13 @@ No backend. Ask before adding dependencies beyond those in the plan.
   `staff.ts` (written pitch, staff position, ledger lines, VexFlow keys).
 - `src/drill/`: plain TS. `input.ts` (`InputSource`; `Mic` and `KeyboardSource` implement it),
   `engine.ts` (session state machine; inject `EngineDeps` for a fake clock in tests),
-  `modes.ts` (mode settings, defaults, `buildReadPool`), `selector.ts` (`RandomSelector`,
+  `modes.ts` (the three modes: `read`, `fret`, `octaves`; settings, defaults, `buildPool`), `selector.ts` (`RandomSelector`,
   `AdaptiveSelector` which reads the stats object live), `results.ts` (session summary).
 - `src/stats/item-stats.ts`: pure per-item maths (EMA update, mastery, selection weight,
   merging spellings). `src/stats/store.ts`: IndexedDB keys `settings:v1`, `sessions:v1`,
   `stats:v1:<mode>:<item>`; every object versioned with a migration; JSON export/import.
 - `src/ui/`: Svelte screens; `app.svelte.ts` holds shared state. Hash routes:
-  `#/`, `#/check`, `#/play/read`, `#/progress`, `#/settings`, `#/dev/record`, `#/dev/gallery`. `?debug` shows the detector overlay.
+  `#/`, `#/check`, `#/play/read|fret|octaves`, `#/progress`, `#/settings`, `#/dev/record`, `#/dev/gallery`. `?debug` shows the detector overlay.
   `Staff.svelte` (VexFlow; takes `WrittenMidi`; colours read from CSS variables, re-rendered
   on theme change) and `Fretboard.svelte` (hand-written SVG; geometry in
   `fretboard-geometry.ts`; low string at the bottom; open-string marks left of the nut).
@@ -63,12 +63,19 @@ No backend. Ask before adding dependencies beyond those in the plan.
 
 ## Drill rules (engine.ts)
 
+- Every prompt has a list of target pitches; it is answered when all are played, any order
+  (one target in Read and play and Fretboard to staff; one per octave in Find every octave).
+  Stats keys: written note ("F#3"), position ("A1:5" = A string, fret 5) or pitch class ("F#").
+  Response time is stored per target found, so one mastery target fits all modes.
+
 - Correct: next prompt after 400 ms. Wrong: ghost note, prompt stays; 2 misses or the time
   limit reveal the answer for 2 s and count as missed.
 - Events whose onset is before the prompt appeared are ignored (late detection, ringing notes).
 - Response time = prompt shown to the onset of the correct note.
 - Keyboard source (testing): digits 0 to 4 set the sounding octave, letters a to g play,
-  Shift = sharp. e2e tests read the target from `.session[data-target]`.
+  Shift = sharp. e2e tests read targets from `.session[data-target]` / `[data-targets]`.
+- e2e specs import `test` from `e2e/helpers.ts`, which fails a test on any uncaught page error.
+- A Screen Wake Lock is held during a session (`ui/wake-lock.ts`).
 
 ## Stats
 

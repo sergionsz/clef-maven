@@ -1,10 +1,16 @@
 <script lang="ts">
-  import type { PoolItem } from '../../drill/modes';
+  import type { ModeId, PoolItem } from '../../drill/modes';
+  import type { Tuning } from '../../music/bass';
+  import Fretboard from '../Fretboard.svelte';
   import type { ResultSummary } from '../../drill/results';
   import { displayName } from '../../music/note';
   import Staff from '../Staff.svelte';
 
   let {
+    mode,
+    tuning,
+    fretCount,
+    leftHanded,
     summary,
     bestStreak,
     stoppedEarly,
@@ -13,6 +19,10 @@
     onAgain,
     onSetup,
   }: {
+    mode: ModeId;
+    tuning: Tuning;
+    fretCount: number;
+    leftHanded: boolean;
     summary: ResultSummary<PoolItem>;
     bestStreak: number;
     stoppedEarly: boolean;
@@ -67,36 +77,76 @@
     <p class="card suggest">
       <strong>{Math.round(mastered * 100)}% of these notes are mastered.</strong>
       Ready for more? Try widening the fret range or adding a string.
-      <a href="#/play/read" onclick={onSetup}>Change settings</a>
+      <button class="linkish" onclick={onSetup}>Widen the range</button>
     </p>
   {/if}
 
-  <div class="lists">
+  <div class="lists" class:wide={mode === 'fret'}>
     {#if summary.slowest.length}
       <section class="card">
-        <h2>Slowest notes</h2>
-        <Staff
-          notes={summary.slowest.map((s) => ({
-            midi: s.item.written,
-            pref: s.item.pref,
-            label: sec(s.responseMs),
-          }))}
-          scale={1.3}
-        />
+        <h2>Slowest {mode === 'fret' ? 'positions' : 'notes'}</h2>
+        {#if mode === 'fret'}
+          <Fretboard
+            {tuning}
+            {fretCount}
+            {leftHanded}
+            marks={summary.slowest.map((x) => ({
+              ...x.item.position!,
+              kind: 'answer' as const,
+              label: (x.responseMs / 1000).toFixed(1),
+            }))}
+          />
+        {:else if mode === 'octaves'}
+          <ul class="names">
+            {#each summary.slowest as x, i (i)}
+              <li>
+                <strong>{nameOf(x.item)}</strong> <span class="muted">{sec(x.responseMs)}</span>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <Staff
+            notes={summary.slowest.map((x) => ({
+              midi: x.item.written,
+              pref: x.item.pref,
+              label: sec(x.responseMs),
+            }))}
+            scale={1.3}
+          />
+        {/if}
       </section>
     {/if}
     {#if missed.length}
       <section class="card">
         <h2>Missed</h2>
-        <Staff
-          notes={missed.map((p) => ({
-            midi: p.written,
-            pref: p.pref,
-            kind: 'bad',
-            label: nameOf(p),
-          }))}
-          scale={1.3}
-        />
+        {#if mode === 'fret'}
+          <Fretboard
+            {tuning}
+            {fretCount}
+            {leftHanded}
+            marks={missed.map((p) => ({
+              ...p.position!,
+              kind: 'missed' as const,
+              label: nameOf(p),
+            }))}
+          />
+        {:else if mode === 'octaves'}
+          <ul class="names">
+            {#each missed as p (p.key)}
+              <li><strong class="bad">{nameOf(p)}</strong></li>
+            {/each}
+          </ul>
+        {:else}
+          <Staff
+            notes={missed.map((p) => ({
+              midi: p.written,
+              pref: p.pref,
+              kind: 'bad',
+              label: nameOf(p),
+            }))}
+            scale={1.3}
+          />
+        {/if}
       </section>
     {/if}
   </div>
@@ -139,6 +189,29 @@
   .suggest {
     margin: 1rem 0 0;
     border-color: var(--good);
+  }
+  .linkish {
+    background: none;
+    border: none;
+    padding: 0;
+    min-height: 0;
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  .lists.wide {
+    grid-template-columns: 1fr;
+  }
+  .names {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.5rem;
+  }
+  .names strong {
+    font-size: 1.6rem;
+    margin-right: 0.25rem;
   }
   .actions {
     display: flex;

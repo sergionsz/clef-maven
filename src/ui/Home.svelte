@@ -1,25 +1,27 @@
 <script lang="ts">
   import { go, href } from './router.svelte';
   import { app, calibration, startMic, tuning } from './app.svelte';
-  import { MODES } from '../drill/modes';
+  import { MODES, MODE_IDS } from '../drill/modes';
 
   const cal = $derived(calibration());
   const calibrated = $derived(cal.noiseFloorDb !== undefined && cal.openStrings !== undefined);
-  const s = $derived(app.settings.modes.read);
-  const strings = $derived(
-    s.strings.filter((i) => i < tuning().strings.length).length === tuning().strings.length
-      ? 'all strings'
-      : `${s.strings.filter((i) => i < tuning().strings.length).length} strings`,
-  );
+  const mode = $derived(app.settings.lastMode ?? 'read');
+  const s = $derived(app.settings.modes[mode]);
+  const nStrings = $derived(s.strings.filter((i) => i < tuning().strings.length).length);
   const summary = $derived(
-    `${strings}, frets ${s.fretMin}–${s.fretMax}, ${s.accidentals === 'naturals' ? 'naturals' : s.accidentals}, ${s.length === 'time5' ? '5 minutes' : `${s.length} notes`}`,
+    [
+      nStrings === tuning().strings.length ? 'all strings' : `${nStrings} strings`,
+      `frets ${s.fretMin}–${s.fretMax}`,
+      s.accidentals,
+      s.length === 'time5' ? '5 minutes' : `${s.length} prompts`,
+    ].join(', '),
   );
 
   async function quickStart() {
     // Start the mic inside the click so the browser allows audio.
     if (app.settings.practiceInput === 'mic') await startMic();
     app.autoStart = true;
-    go('read');
+    go(mode);
   }
 </script>
 
@@ -27,26 +29,20 @@
   <h1>Read bass clef by playing it</h1>
   <p class="muted">The app shows a note, listens to your bass, and checks what you play.</p>
   <div class="actions">
-    <button class="primary cta" onclick={quickStart}>Start {MODES.read.label}</button>
-    <a href={href('read')}>Settings</a>
+    <button class="primary cta" onclick={quickStart}>Start {MODES[mode].label}</button>
+    <a href={href(mode)}>Settings</a>
   </div>
   <p class="muted small">{summary} · {tuning().label}</p>
   {#if app.micError}<p class="bad">{app.micError}</p>{/if}
 </section>
 
 <div class="cards">
-  <a class="card mode" href={href('read')}>
-    <h2>{MODES.read.label}</h2>
-    <p class="muted">{MODES.read.description}</p>
-  </a>
-  <div class="card mode soon">
-    <h2>Fretboard to staff</h2>
-    <p class="muted">Coming soon.</p>
-  </div>
-  <div class="card mode soon">
-    <h2>Find every octave</h2>
-    <p class="muted">Coming soon.</p>
-  </div>
+  {#each MODE_IDS as id (id)}
+    <a class="card mode" href={href(id)}>
+      <h2>{MODES[id].label}</h2>
+      <p class="muted">{MODES[id].description}</p>
+    </a>
+  {/each}
   <a class="card mode" href={href('check')}>
     <h2>Input check</h2>
     <p class="muted">
@@ -95,9 +91,6 @@
   }
   a.mode:hover {
     border-color: var(--accent);
-  }
-  .soon {
-    opacity: 0.55;
   }
   h2 {
     margin: 0 0 0.25rem;

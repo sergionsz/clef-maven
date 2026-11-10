@@ -1,4 +1,5 @@
-export type Route = 'home' | 'check' | 'record' | 'gallery' | 'read' | 'progress' | 'settings';
+export type Route =
+  'home' | 'check' | 'record' | 'gallery' | 'read' | 'fret' | 'octaves' | 'progress' | 'settings';
 
 function parse(hash: string): Route {
   const path = hash.replace(/^#/, '') || '/';
@@ -6,6 +7,8 @@ function parse(hash: string): Route {
   if (path === '/dev/record') return 'record';
   if (path === '/dev/gallery') return 'gallery';
   if (path === '/play/read') return 'read';
+  if (path === '/play/fret') return 'fret';
+  if (path === '/play/octaves') return 'octaves';
   if (path === '/progress') return 'progress';
   if (path === '/settings') return 'settings';
   return 'home';
@@ -25,6 +28,8 @@ const PATHS: Record<Route, string> = {
   record: '#/dev/record',
   gallery: '#/dev/gallery',
   read: '#/play/read',
+  fret: '#/play/fret',
+  octaves: '#/play/octaves',
   progress: '#/progress',
   settings: '#/settings',
 };

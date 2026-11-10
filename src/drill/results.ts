@@ -21,7 +21,9 @@ export function median(xs: number[]): number | null {
   return s.length % 2 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2;
 }
 
-export function summarize<T extends { midi: number }>(attempts: Attempt<T>[]): ResultSummary<T> {
+export function summarize<T extends { targets: readonly number[] }>(
+  attempts: Attempt<T>[],
+): ResultSummary<T> {
   const correct = attempts.filter((a) => a.result === 'correct');
   const times = correct.map((a) => a.responseMs ?? 0);
   return {
@@ -36,7 +38,8 @@ export function summarize<T extends { midi: number }>(attempts: Attempt<T>[]): R
     missed: attempts.filter((a) => a.result === 'missed').map((a) => a.item),
     octaveSlips: attempts.filter((a) => a.octaveSlip).length,
     octaveErrors: attempts.reduce(
-      (n, a) => n + a.wrong.filter((w) => w !== a.item.midi && (w - a.item.midi) % 12 === 0).length,
+      (n, a) =>
+        n + a.wrong.filter((w) => a.item.targets.some((t) => w !== t && (w - t) % 12 === 0)).length,
       0,
     ),
   };

@@ -2,7 +2,8 @@
   import {
     FRET_PRESETS,
     MODES,
-    buildReadPool,
+    buildPool,
+    type ModeId,
     type AccidentalSetting,
     type ModeSettings,
     type SessionLength,
@@ -14,19 +15,33 @@
   import Fretboard from '../Fretboard.svelte';
   import Staff from '../Staff.svelte';
 
-  let { onStart, error = '' }: { onStart: () => void; error?: string } = $props();
+  let {
+    mode,
+    onStart,
+    error = '',
+  }: { mode: ModeId; onStart: () => void; error?: string } = $props();
 
-  const s = $derived(app.settings.modes.read);
+  const info = $derived(MODES[mode]);
+  const s = $derived(app.settings.modes[mode]);
   const t = $derived(tuning());
   const fretCount = $derived(app.settings.fretCount);
   const names = $derived(app.settings.noteNames);
-  const pool = $derived(buildReadPool(t, s));
+  const pool = $derived(buildPool(mode, t, s));
+  const noun = $derived(
+    mode === 'fret'
+      ? pool.length === 1
+        ? 'position'
+        : 'positions'
+      : pool.length === 1
+        ? 'note'
+        : 'notes',
+  );
   const activeStrings = $derived(s.strings.filter((i) => i < t.strings.length));
   const cal = $derived(calibration());
   const octaveTrouble = $derived(cal.openStrings?.results.some((r) => r !== 'ok') ?? false);
 
   function set(fn: (m: ModeSettings) => void) {
-    updateSettings((st) => fn(st.modes.read));
+    updateSettings((st) => fn(st.modes[mode]));
   }
 
   function toggleString(i: number) {
@@ -51,12 +66,9 @@
     ['sharps', 'With sharps'],
     ['flats', 'With flats'],
   ];
-  const TIME_LIMITS: [TimeLimit, string][] = [
-    [0, 'Off'],
-    [5, '5 s'],
-    [3, '3 s'],
-    [2, '2 s'],
-  ];
+  const timeLimits = $derived(
+    info.timeLimits.map((v): [TimeLimit, string] => [v, v === 0 ? 'Off' : `${v} s`]),
+  );
   const LENGTHS: [SessionLength, string][] = [
     [20, '20 notes'],
     [50, '50 notes'],
@@ -77,8 +89,8 @@
 
 <div class="head">
   <div>
-    <h1>{MODES.read.label}</h1>
-    <p class="muted">{MODES.read.description}</p>
+    <h1>{info.label}</h1>
+    <p class="muted">{info.description}</p>
   </div>
   <button class="primary start" onclick={onStart} disabled={!pool.length || app.starting}>
     {app.starting ? 'Starting…' : 'Start'}
@@ -175,23 +187,25 @@
       </div>
     </fieldset>
 
-    <fieldset>
-      <legend>Ledger lines, at most</legend>
-      <div class="seg">
-        {#each [0, 1, 2, 3, 4] as n (n)}
-          <button
-            class:on={s.ledgerLimit === n}
-            aria-pressed={s.ledgerLimit === n}
-            onclick={() => set((m) => (m.ledgerLimit = n))}>{n}</button
-          >
-        {/each}
-      </div>
-    </fieldset>
+    {#if info.fields.includes('ledgerLimit')}
+      <fieldset>
+        <legend>Ledger lines, at most</legend>
+        <div class="seg">
+          {#each [0, 1, 2, 3, 4] as n (n)}
+            <button
+              class:on={s.ledgerLimit === n}
+              aria-pressed={s.ledgerLimit === n}
+              onclick={() => set((m) => (m.ledgerLimit = n))}>{n}</button
+            >
+          {/each}
+        </div>
+      </fieldset>
+    {/if}
 
     <fieldset>
-      <legend>Time per note</legend>
+      <legend>{mode === 'octaves' ? 'Time per note name' : 'Time per note'}</legend>
       <div class="seg">
-        {#each TIME_LIMITS as [v, label] (v)}
+        {#each timeLimits as [v, label] (v)}
           <button
             class:on={s.timeLimit === v}
             aria-pressed={s.timeLimit === v}
@@ -214,31 +228,46 @@
       </div>
     </fieldset>
 
-    <label class="check">
-      <input
-        type="checkbox"
-        checked={s.octaveLenient}
-        onchange={(e) => set((m) => (m.octaveLenient = e.currentTarget.checked))}
-      />
-      <span>
-        Octave-lenient scoring
-        <span class="muted"
-          >: the right note in the wrong octave counts, logged as an octave slip.{#if octaveTrouble}
-            Recommended: the input check found octave errors on this input.{/if}</span
-        >
-      </span>
-    </label>
+    {#if info.fields.includes('octaveLenient')}
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={s.octaveLenient}
+          onchange={(e) => set((m) => (m.octaveLenient = e.currentTarget.checked))}
+        />
+        <span>
+          Octave-lenient scoring
+          <span class="muted"
+            >: the right note in the wrong octave counts, logged as an octave slip.{#if octaveTrouble}
+              Recommended: the input check found octave errors on this input.{/if}</span
+          >
+        </span>
+      </label>
+    {/if}
   </div>
 
   <div class="preview">
     <div class="card">
-      <h2>{pool.length} {pool.length === 1 ? 'note' : 'notes'} in play</h2>
-      {#if pool.length}
+      <h2>{pool.length} {noun} in play</h2>
+      {#if !pool.length}
+        <p class="bad">Nothing matches. Widen the fret range or add strings.</p>
+      {:else if mode === 'octaves'}
+        <ul class="pcs">
+          {#each pool as p (p.key)}
+            <li>
+              <strong
+                >{displayName(p.midi, {
+                  names,
+                  prefer: p.pref === 'flats' ? 'flat' : 'sharp',
+                  octave: false,
+                })}</strong
+              >
+              <span class="muted">{p.targets.length} octaves</span>
+            </li>
+          {/each}
+        </ul>
+      {:else if mode === 'read'}
         <Staff notes={pool.map((p) => ({ midi: p.written, pref: p.pref }))} scale={1.1} />
-      {:else}
-        <p class="bad">
-          No notes match. Widen the fret range, add strings or allow more ledger lines.
-        </p>
       {/if}
       <Fretboard
         tuning={t}
@@ -246,6 +275,9 @@
         leftHanded={app.settings.leftHanded}
         range={{ min: s.fretMin, max: s.fretMax }}
         {activeStrings}
+        marks={mode === 'fret'
+          ? pool.map((p) => ({ ...p.position!, kind: 'answer' as const }))
+          : []}
       />
     </div>
   </div>
@@ -345,5 +377,17 @@
   }
   .preview p {
     margin: 0;
+  }
+  .pcs {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.25rem;
+  }
+  .pcs strong {
+    font-size: 1.4rem;
+    margin-right: 0.3rem;
   }
 </style>

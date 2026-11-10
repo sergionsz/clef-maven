@@ -1,13 +1,12 @@
-import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
-import { playSession } from './helpers';
+import { expect, test, playSession } from './helpers';
 
 test('stats survive a reload, show on Progress, and round-trip through export/import', async ({
   page,
 }, info) => {
   test.setTimeout(90_000); // seven 2-second answer reveals
   await page.goto('/#/progress');
-  await expect(page.getByText('No practice recorded yet.')).toBeVisible();
+  await expect(page.getByText(/No .*practice recorded yet/)).toBeVisible();
 
   await page.goto('/#/play/read');
   await page.getByRole('button', { name: 'Computer keyboard' }).click();
@@ -48,7 +47,7 @@ test('stats survive a reload, show on Progress, and round-trip through export/im
   );
   await page.reload();
   await page.goto('/#/progress');
-  await expect(page.getByText('No practice recorded yet.')).toBeVisible();
+  await expect(page.getByText(/No .*practice recorded yet/)).toBeVisible();
 
   await page.goto('/#/settings');
   await page.getByLabel('Import progress…').setInputFiles(file);

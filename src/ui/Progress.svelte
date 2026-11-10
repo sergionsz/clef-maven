@@ -2,7 +2,15 @@
   import { onMount } from 'svelte';
   import { loadSessions, loadStats, type SessionRecord } from '../stats/store';
   import { mergeStats, spellingKeys, weight, type ItemStats } from '../stats/item-stats';
-  import { displayName, noteName, pitchClass, sounding, type WrittenMidi } from '../music/note';
+  import {
+    displayName,
+    noteName,
+    pitchClass,
+    pitchClassName,
+    sounding,
+    type WrittenMidi,
+  } from '../music/note';
+  import { MODES, MODE_IDS, positionKey, type ModeId } from '../drill/modes';
   import { toWritten } from '../music/staff';
   import { app, tuning } from './app.svelte';
   import { href } from './router.svelte';
@@ -18,14 +26,29 @@
   import Fretboard, { type FretMark } from './Fretboard.svelte';
   import Staff, { type StaffNote } from './Staff.svelte';
 
-  let stats = $state.raw<Record<string, ItemStats>>({});
-  let sessions = $state.raw<SessionRecord[]>([]);
+  let statsBy = $state.raw<Record<ModeId, Record<string, ItemStats>>>({
+    read: {},
+    fret: {},
+    octaves: {},
+  });
+  let allSessions = $state.raw<SessionRecord[]>([]);
   let loaded = $state(false);
+  let mode = $state<ModeId>(app.settings.lastMode ?? 'read');
 
   onMount(async () => {
-    [stats, sessions] = await Promise.all([loadStats('read'), loadSessions()]);
+    const [read, fret, octaves, sessions] = await Promise.all([
+      loadStats('read'),
+      loadStats('fret'),
+      loadStats('octaves'),
+      loadSessions(),
+    ]);
+    statsBy = { read, fret, octaves };
+    allSessions = sessions;
     loaded = true;
   });
+
+  const stats = $derived(statsBy[mode]);
+  const sessions = $derived(allSessions.filter((r) => (r.mode ?? 'read') === mode));
 
   const t = $derived(tuning());
   const rt = $derived(app.settings.rtTargetMs);
@@ -37,12 +60,30 @@
     return mergeStats(spellingKeys(w).map((k) => stats[k]));
   }
 
+  /** Stats behind one fretboard position, for the current mode. */
+  function positionStats(string: number, fret: number): ItemStats | undefined {
+    const m = sounding(t.strings[string]! + fret);
+    if (mode === 'fret') return stats[positionKey(t, { string, fret })];
+    if (mode === 'octaves') {
+      const keys = [...new Set([pitchClassName(m, 'sharp'), pitchClassName(m, 'flat')])];
+      return mergeStats(keys.map((k) => stats[k]));
+    }
+    return pitchStats(toWritten(m));
+  }
+
+  /** "E1:3" -> "E string, fret 3"; other keys: note names with ♯ and ♭. */
+  function labelKey(key: string): string {
+    if (mode !== 'fret') return prettyKey(key);
+    const [open, fret] = key.split(':');
+    return `${prettyKey(open!).replace(/-?\d+$/, '')} string, fret ${fret}`;
+  }
+
   const marks = $derived.by((): FretMark[] => {
     const out: FretMark[] = [];
     t.strings.forEach((open, string) => {
       for (let fret = 0; fret <= fretCount; fret++) {
         const m = sounding(open + fret);
-        const s = pitchStats(toWritten(m));
+        const s = positionStats(string, fret);
         const heat = heatOf(s, rt);
         if (heat === 'unseen') continue;
         out.push({
@@ -100,12 +141,23 @@
 </script>
 
 <h1>Progress</h1>
-<p class="muted">Read and play · {t.label}</p>
+<p class="muted">{t.label}</p>
+
+<div class="tabs" role="tablist" aria-label="Practice mode">
+  {#each MODE_IDS as id (id)}
+    <button
+      role="tab"
+      aria-selected={mode === id}
+      class:on={mode === id}
+      onclick={() => (mode = id)}>{MODES[id].label}</button
+    >
+  {/each}
+</div>
 
 {#if loaded && seen.length === 0}
   <div class="card empty">
-    <p>No practice recorded yet.</p>
-    <a class="primary-link" href={href('read')}>Start Read and play</a>
+    <p>No {MODES[mode].label} practice recorded yet.</p>
+    <a class="primary-link" href={href(mode)}>Start {MODES[mode].label}</a>
   </div>
 {:else if loaded}
   <div class="tiles">
@@ -136,17 +188,34 @@
     </div>
     <Fretboard tuning={t} {fretCount} leftHanded={app.settings.leftHanded} {marks} />
     <p class="muted small">
-      The microphone cannot tell strings apart, so every position of the same pitch shares its
-      colour. Hover a dot for details.
+      {#if mode === 'fret'}
+        Each position has its own record in this mode. Hover a dot for details.
+      {:else if mode === 'octaves'}
+        Every position of a note name shares its colour. Hover a dot for details.
+      {:else}
+        The microphone cannot tell strings apart, so every position of the same pitch shares its
+        colour. Hover a dot for details.
+      {/if}
     </p>
   </section>
 
-  <section class="card">
-    <h2>On the staff</h2>
-    {#each staffRows as row, i (i)}
-      <Staff notes={row} scale={1.2} />
-    {/each}
-  </section>
+  {#if mode === 'read'}
+    <section class="card">
+      <h2>On the staff</h2>
+      {#each staffRows as row, i (i)}
+        <Staff notes={row} scale={1.2} />
+      {/each}
+    </section>
+  {:else if mode === 'octaves'}
+    <section class="card">
+      <h2>Note names</h2>
+      <ul class="pcs">
+        {#each seen as [key, st] (key)}
+          <li class="heat-{heatOf(st, rt)}" title={describeStats(st)}>{prettyKey(key)}</li>
+        {/each}
+      </ul>
+    </section>
+  {/if}
 
   <div class="two">
     <section class="card">
@@ -156,14 +225,16 @@
           <tbody>
             {#each weakest as x (x.key)}
               <tr>
-                <th>{prettyKey(x.key)}</th>
+                <th>{labelKey(x.key)}</th>
                 <td class="heat-{heatOf(x.s, rt)}">{HEAT_LABEL[heatOf(x.s, rt)]}</td>
                 <td class="muted">{describeStats(x.s)}</td>
               </tr>
             {/each}
           </tbody>
         </table>
-        <p class="muted small">Written pitch. These come up more often in your sessions.</p>
+        <p class="muted small">
+          {mode === 'read' ? 'Written pitch. ' : ''}These come up more often in your sessions.
+        </p>
       {:else}
         <p class="muted">Nothing stands out yet.</p>
       {/if}
@@ -286,6 +357,28 @@
   }
   .date {
     font-weight: normal;
+  }
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-bottom: 1rem;
+  }
+  .tabs button.on {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-text);
+    font-weight: 600;
+  }
+  .pcs {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.5rem;
+    font-size: 1.8rem;
+    font-weight: 700;
   }
   .empty {
     display: grid;

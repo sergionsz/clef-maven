@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { SessionEngine, TIMED_SESSION_MS } from '../src/drill/engine';
 import { RandomSelector } from '../src/drill/selector';
-import { MODES, buildReadPool, type ModeSettings, type PoolItem } from '../src/drill/modes';
+import {
+  MODES,
+  buildFretPool,
+  buildOctavePool,
+  buildReadPool,
+  type ModeSettings,
+  type PoolItem,
+} from '../src/drill/modes';
 import { summarize } from '../src/drill/results';
 import { TUNINGS } from '../src/music/bass';
 import { sounding, noteName } from '../src/music/note';
@@ -229,5 +236,96 @@ describe('session engine', () => {
       missed: [engine.state.attempts[0]!.item],
     });
     void sounding;
+  });
+});
+
+describe('fretboard-to-staff pool', () => {
+  it('one item per position, keyed by open string and fret', () => {
+    const pool = buildFretPool(
+      TUNINGS.standard4,
+      settings({ strings: [1], fretMin: 0, fretMax: 4 }),
+    );
+    expect(pool.map((p) => p.key)).toEqual(['A1:0', 'A1:2', 'A1:3']); // naturals: A, B, C
+    expect(pool[1]).toMatchObject({ position: { string: 1, fret: 2 }, targets: [35] });
+  });
+  it('keys stay stable when the tuning adds a low B string', () => {
+    const four = buildFretPool(TUNINGS.standard4, settings({ strings: [0], fretMax: 0 }));
+    const five = buildFretPool(TUNINGS.standard5, settings({ strings: [1], fretMax: 0 }));
+    expect(four[0]!.key).toBe('E1:0');
+    expect(five[0]!.key).toBe('E1:0');
+  });
+});
+
+describe('find-every-octave pool', () => {
+  it('one item per pitch class with every octave in range as targets', () => {
+    const pool = buildOctavePool(TUNINGS.standard4, settings({ fretMin: 0, fretMax: 12 }));
+    expect(pool.map((p) => p.key)).toEqual(['C', 'D', 'E', 'F', 'G', 'A', 'B']);
+    const e = pool.find((p) => p.key === 'E')!;
+    expect(e.targets.map((m) => noteName(m))).toEqual(['E1', 'E2', 'E3']);
+  });
+  it('drops single-octave pitch classes when others have two or more', () => {
+    const pool = buildOctavePool(
+      TUNINGS.standard4,
+      settings({ strings: [0, 1], fretMin: 0, fretMax: 4 }),
+    );
+    // E1-G#1 and A1-C#2: no repeats, so every pitch class stays (all single).
+    expect(pool.every((p) => p.targets.length === 1)).toBe(true);
+    const wider = buildOctavePool(TUNINGS.standard4, settings({ fretMin: 0, fretMax: 4 }));
+    expect(wider.every((p) => p.targets.length >= 2)).toBe(true);
+  });
+  it('spells with flats when asked', () => {
+    const pool = buildOctavePool(
+      TUNINGS.standard4,
+      settings({ accidentals: 'flats', fretMax: 12 }),
+    );
+    expect(pool.map((p) => p.key)).toContain('Bb');
+  });
+});
+
+describe('multi-target prompts', () => {
+  function octaveEngine() {
+    const clock = new FakeClock();
+    const pool = buildOctavePool(TUNINGS.standard4, settings({ fretMax: 12 }));
+    const engine = new SessionEngine(
+      {
+        pool,
+        selector: new RandomSelector<PoolItem>(rng(3)),
+        length: 20,
+        timeLimitMs: 0,
+        octaveLenient: false,
+      },
+      clock,
+    );
+    return { engine, clock };
+  }
+
+  it('needs every octave, in any order; repeats are ignored', () => {
+    const { engine, clock } = octaveEngine();
+    engine.start();
+    const targets = [...engine.state.current!.targets].reverse();
+    for (const [i, t] of targets.entries()) {
+      clock.advance(500);
+      engine.input(ev(t, clock.t));
+      if (i < targets.length - 1) {
+        expect(engine.state.phase).toBe('prompt');
+        engine.input(ev(t, clock.t + 1)); // same octave again
+        expect(engine.state.misses).toBe(0);
+      }
+    }
+    expect(engine.state.phase).toBe('correct');
+    const a = engine.state.attempts[0]!;
+    expect(a.found).toHaveLength(targets.length);
+    expect(a.responseMs).toBe(500 * targets.length);
+  });
+
+  it('two wrong notes reveal the octaves not found', () => {
+    const { engine, clock } = octaveEngine();
+    engine.start();
+    const [first] = engine.state.current!.targets;
+    engine.input(ev(first!, clock.t));
+    engine.input(ev(first! + 1, clock.t));
+    engine.input(ev(first! + 2, clock.t));
+    expect(engine.state.phase).toBe('revealed');
+    expect(engine.state.attempts[0]).toMatchObject({ result: 'missed', found: [first] });
   });
 });

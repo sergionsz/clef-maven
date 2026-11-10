@@ -1,6 +1,6 @@
 import { clear, entries, get, set, setMany } from 'idb-keyval';
 import { DEFAULT_RT_TARGET_MS, migrateItemStats, type ItemStats } from './item-stats';
-import { MODES, type ModeId, type ModeSettings } from '../drill/modes';
+import { MODES, MODE_IDS, type ModeId, type ModeSettings } from '../drill/modes';
 import type { TuningId } from '../music/bass';
 import type { InputChannel } from '../audio/mic';
 import type { OpenStringResult } from '../audio/calibration';
@@ -42,7 +42,12 @@ export function defaultSettings(): Settings {
     noteNames: 'letters',
     practiceInput: 'mic',
     rtTargetMs: DEFAULT_RT_TARGET_MS,
-    modes: { read: { ...MODES.read.defaults, strings: [...MODES.read.defaults.strings] } },
+    modes: Object.fromEntries(
+      MODE_IDS.map((id) => [
+        id,
+        { ...MODES[id].defaults, strings: [...MODES[id].defaults.strings] },
+      ]),
+    ) as Record<ModeId, ModeSettings>,
     inputs: {},
   };
 }
@@ -58,9 +63,9 @@ export function migrateSettings(raw: unknown): Settings {
     ...r,
     version: SETTINGS_VERSION,
     inputs: { ...(r.inputs ?? {}) },
-    modes: {
-      read: { ...base.modes.read, ...(r.modes?.read ?? {}) },
-    },
+    modes: Object.fromEntries(
+      MODE_IDS.map((id) => [id, { ...base.modes[id], ...(r.modes?.[id] ?? {}) }]),
+    ) as Record<ModeId, ModeSettings>,
   };
 }
 

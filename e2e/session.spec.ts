@@ -1,5 +1,4 @@
-import { expect, test } from '@playwright/test';
-import { play, waitForPrompt } from './helpers';
+import { expect, test, play, waitForPrompt } from './helpers';
 
 test('a 20-note Read and play session with the keyboard source', async ({ page }) => {
   await page.goto('/#/play/read');
