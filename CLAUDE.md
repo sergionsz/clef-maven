@@ -1,0 +1,50 @@
+# Bass Reading Trainer
+
+Browser app that shows a note, listens to a real bass, and scores what is played.
+The full plan is in `Bass Reading Trainer — Implementation Plan.md`.
+
+## Stack
+
+Svelte 5 (runes) + strict TypeScript + Vite 8. Pitch detection with `pitchy` (MPM).
+Storage in IndexedDB via `idb-keyval`. `vite-plugin-pwa` for offline. Vitest + Playwright.
+No backend. Ask before adding dependencies beyond those in the plan.
+
+## Commands
+
+- `npm run dev`: dev server (localhost; mic works on localhost)
+- `npm run dev:phone`: HTTPS dev server on the LAN for testing on a phone (self-signed cert)
+- `npm test`: unit tests (music model, detector on synthetic tones, stabilizer, real recordings)
+- `npm run test:e2e`: Playwright; Chrome's fake mic plays a generated WAV of A1 plucks
+- `npm run lint` / `npm run format` / `npm run check` (svelte-check) / `npm run build`
+
+## Layout
+
+- `src/audio/`: plain TS, no Svelte. `capture.worklet.ts` posts 1024-sample blocks;
+  `analyzer.ts` (ring buffer, 4096 window, 1024 hop) runs `detector.ts` (gate, pitchy,
+  octave check) then `stabilizer.ts` (onsets to `NoteEvent`s). `mic.ts` wires the browser
+  side and maps times onto `performance.now()`.
+- `src/music/`: plain TS. `note.ts` (MIDI, names), `bass.ts` (tunings, positions).
+- `src/stats/store.ts`: settings and stats in IndexedDB, versioned with a migration function.
+- `src/ui/`: Svelte screens; `app.svelte.ts` holds shared state. Hash routes:
+  `#/`, `#/check`, `#/dev/record`. `?debug` shows the detector overlay.
+- `test/`: Vitest. `synth.ts` generates plucked tones; `fixtures/audio/*.wav` are real clips
+  named `<note>_<position>_<input>[_n].wav` (sharps as `s`, e.g. `Fs1_E2_phone.wav`).
+
+## Note-numbering conventions (most likely source of bugs)
+
+- Every pitch is a MIDI number of the sound the bass makes (`SoundingMidi`). Open low E is
+  28 (E1, 41.2 Hz); 5-string low B is 23 (B0).
+- The staff shows it one octave higher (`WrittenMidi`). `toWritten(m) = m + 12` in
+  `music/staff.ts` (added in M2) is the only conversion. Audio code never uses `WrittenMidi`; staff code
+  never uses `SoundingMidi`.
+- f = 440 × 2^((m − 69) / 12). Octave numbers are scientific pitch (C4 = 60).
+- Tunings are arrays of open-string `SoundingMidi`, low string first (index 0).
+
+## Detection notes
+
+- MPM with k = 0.9 already rejects octave-high readings unless odd harmonics are almost
+  gone; the extra octave check needs spectral evidence at odd multiples of f/2
+  (threshold 0.03) because a note at f is also periodic at 2T. See `detector.ts`.
+- Stabilizer: an event needs a new onset (level rise ≥ 6 dB over two hops, or a non-harmonic
+  pitch move > 0.7 semitone), then 3 frames on one semitone within ±40 cents and with
+  ≤ 25 cents spread (rejects notes passed through in a slide).

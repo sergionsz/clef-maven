@@ -1,0 +1,32 @@
+import { defineConfig, devices } from '@playwright/test';
+import path from 'node:path';
+
+const fakeWav = path.join(import.meta.dirname, 'e2e', '.tmp', 'a1-plucks.wav');
+
+export default defineConfig({
+  testDir: 'e2e',
+  globalSetup: './e2e/global-setup.ts',
+  use: { baseURL: 'http://localhost:4173' },
+  webServer: {
+    command: 'npm run build && npm run preview -- --port 4173 --strictPort',
+    port: 4173,
+    reuseExistingServer: !process.env.CI,
+  },
+  projects: [
+    {
+      name: 'chromium',
+      use: {
+        ...devices['Desktop Chrome'],
+        permissions: ['microphone'],
+        launchOptions: {
+          args: [
+            '--use-fake-ui-for-media-stream',
+            '--use-fake-device-for-media-stream',
+            `--use-file-for-fake-audio-capture=${fakeWav}`,
+            '--autoplay-policy=no-user-gesture-required',
+          ],
+        },
+      },
+    },
+  ],
+});
