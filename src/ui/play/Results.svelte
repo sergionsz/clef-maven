@@ -91,11 +91,13 @@
             {tuning}
             {fretCount}
             {leftHanded}
-            marks={summary.slowest.map((x) => ({
-              ...x.item.position!,
-              kind: 'answer' as const,
-              label: (x.responseMs / 1000).toFixed(1),
-            }))}
+            marks={summary.slowest
+              .filter((x) => x.item.position)
+              .map((x) => ({
+                ...x.item.position!,
+                kind: 'answer' as const,
+                label: (x.responseMs / 1000).toFixed(1),
+              }))}
           />
         {:else}
           <Staff
@@ -117,11 +119,13 @@
             {tuning}
             {fretCount}
             {leftHanded}
-            marks={missed.map((p) => ({
-              ...p.position!,
-              kind: 'missed' as const,
-              label: nameOf(p),
-            }))}
+            marks={missed
+              .filter((p) => p.position)
+              .map((p) => ({
+                ...p.position!,
+                kind: 'missed' as const,
+                label: nameOf(p),
+              }))}
           />
         {:else}
           <Staff

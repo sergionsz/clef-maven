@@ -3,20 +3,13 @@
   import { go, href } from './router.svelte';
   import { app, calibration, startMic, tuning } from './app.svelte';
   import { MODES } from '../drill/modes';
-  import {
-    courseLevels,
-    lettersFor,
-    migrateCourse,
-    regionLabel,
-    stageLabel,
-    type CourseState,
-  } from '../drill/course';
+  import { courseLevels, migrateCourse, stageLabel, type CourseState } from '../drill/course';
   import { loadCourseRaw } from '../stats/store';
   import { displayName } from '../music/note';
 
   const cal = $derived(calibration());
   const calibrated = $derived(cal.noiseFloorDb !== undefined && cal.openStrings !== undefined);
-  const levels = $derived(courseLevels(app.settings.fretCount));
+  const levels = $derived(courseLevels(tuning(), app.settings.fretCount));
   let course = $state<CourseState | null>(null);
 
   onMount(async () => {
@@ -24,15 +17,10 @@
   });
 
   const level = $derived(course ? levels[course.level] : undefined);
-  const PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 } as const;
   const notes = $derived(
-    course
-      ? lettersFor(course)
-          .map((l) => displayName(48 + PC[l], { names: app.settings.noteNames, octave: false }))
-          .join(' ')
-      : '',
+    level ? displayName(level.item.midi, { names: app.settings.noteNames, octave: false }) : '',
   );
-  const fresh = $derived(!course || (course.level === 0 && course.introduced === 1));
+  const fresh = $derived(!course || course.level === 0);
 
   async function quickStart() {
     // Start the mic inside the click so the browser allows audio.
@@ -45,8 +33,8 @@
 <section class="hero">
   <h1>Learn the fretboard, then the bass clef</h1>
   <p class="muted">
-    Play notes on your bass and the app listens. You start with one note in one region of the neck;
-    new notes and regions open up as you master them.
+    Play notes on your bass and the app listens. You start with F on the D string; each time you
+    master a note, a neighbouring one is added, and earlier notes keep coming back for review.
   </p>
   <div class="actions">
     <button class="primary cta" onclick={quickStart}>
@@ -56,7 +44,10 @@
   </div>
   {#if level}
     <p class="muted small">
-      {stageLabel(level.stage)} · {regionLabel(level.region)} · notes: {notes} · {tuning().label}
+      Level {level.index + 1} of {levels.length} · {stageLabel(level.stage)} · new note: {notes}{level
+        .item.position
+        ? ` on the ${displayName(tuning().strings[level.item.position.string]!, { octave: false })} string`
+        : ' on the staff'} · {tuning().label}
     </p>
   {/if}
   {#if app.micError}<p class="bad">{app.micError}</p>{/if}

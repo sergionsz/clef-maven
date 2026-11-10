@@ -1,20 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import {
-  NOTE_ORDER,
   advance,
+  clefPath,
   courseLevels,
+  firstUnmastered,
+  fretboardPath,
   initialCourse,
-  levelItems,
-  lettersFor,
+  isV1Course,
+  levelPool,
   migrateCourse,
-  startOfLevel,
+  migrateV1Stats,
+  startString,
 } from '../src/drill/course';
+import { SpacedSelector } from '../src/drill/selector';
 import { TUNINGS } from '../src/music/bass';
 import { noteName } from '../src/music/note';
+import { toWritten } from '../src/music/staff';
 import type { ItemStats } from '../src/stats/item-stats';
+import { rng } from './synth';
 
 const t = TUNINGS.standard4;
-const levels = courseLevels(20);
 const mastered = (): ItemStats => ({
   version: 1,
   attempts: 6,
@@ -22,98 +27,157 @@ const mastered = (): ItemStats => ({
   octaveSlips: 0,
   acc: 1,
   rt: 800,
-  lastSeen: 0,
+  lastSeen: Date.now(),
 });
+const label = (p: { string: number; fret: number }) =>
+  `${noteName(t.strings[p.string]!).replace(/\d/, '')}${p.fret}:${noteName(t.strings[p.string]! + p.fret)}`;
 
-describe('course levels', () => {
-  it('fretboard stage first, then clef; single regions before combined ones', () => {
-    expect(levels.map((l) => `${l.stage} ${l.region.min}-${l.region.max}`)).toEqual([
-      'fretboard 0-4',
-      'fretboard 5-9',
-      'fretboard 10-14',
-      'fretboard 0-9',
-      'fretboard 0-14',
-      'fretboard 0-20',
-      'clef 0-4',
-      'clef 5-9',
-      'clef 10-14',
-      'clef 0-9',
-      'clef 0-14',
-      'clef 0-20',
-    ]);
-    expect(courseLevels(14)).toHaveLength(10); // no whole-neck level beyond 0-14
+describe('fretboard path', () => {
+  const path = fretboardPath(t, 20);
+
+  it('starts with F on the D string, then E and G on the same string', () => {
+    expect(path.slice(0, 3).map(label)).toEqual(['D3:F2', 'D2:E2', 'D5:G2']);
   });
 
-  it('notes are added stepwise from F', () => {
-    expect(NOTE_ORDER).toEqual(['F', 'G', 'E', 'A', 'D', 'B', 'C']);
-    expect(lettersFor(initialCourse())).toEqual(['F']);
-  });
-});
-
-describe('level items', () => {
-  it('fretboard 0-4, F: one prompt per string that has F (E string 1st fret, D string 3rd)', () => {
-    const items = levelItems(levels[0]!, t, ['F']);
-    expect(items.map((i) => [i.key, i.position, noteName(i.midi)])).toEqual([
-      ['fb:0-4:F:E1', { string: 0, fret: 1 }, 'F1'],
-      ['fb:0-4:F:D2', { string: 2, fret: 3 }, 'F2'],
-    ]);
+  it('grows as a patch: nearby strings before far up the neck', () => {
+    const first10 = path.slice(0, 10);
+    expect(first10.every((p) => p.fret <= 7)).toBe(true);
+    expect(new Set(first10.map((p) => p.string)).size).toBeGreaterThan(1);
+    // C on the A string (3rd fret) comes early.
+    expect(path.slice(0, 5).map(label)).toContain('A3:C2');
   });
 
-  it('same note in another region is a separate record', () => {
-    const items = levelItems(levels[2]!, t, ['F']); // frets 10-14
-    // E string 13th fret and G string 10th fret.
-    expect(items.map((i) => i.key)).toEqual(['fb:10-14:F:E1', 'fb:10-14:F:G2']);
-    expect(items.map((i) => i.position!.fret)).toEqual([13, 10]);
+  it('covers every natural spot exactly once', () => {
+    const keys = path.map((p) => `${p.string}:${p.fret}`);
+    expect(new Set(keys).size).toBe(keys.length);
+    let naturals = 0;
+    for (const open of t.strings) {
+      for (let f = 0; f <= 20; f++) if (!noteName(open + f).includes('#')) naturals++;
+    }
+    expect(path).toHaveLength(naturals);
   });
 
-  it('combined region: a string with the note twice accepts either', () => {
-    const items = levelItems(levels[5]!, t, ['F']); // frets 0-20
-    const e = items.find((i) => i.key.endsWith(':E1'))!;
-    expect(e.targets.map((m) => noteName(m))).toEqual(['F1', 'F2']);
-  });
-
-  it('clef stage: one prompt per written pitch in the region', () => {
-    const clef04 = levels.find((l) => l.stage === 'clef' && l.region.max === 4)!;
-    const items = levelItems(clef04, t, ['F']);
-    expect(items.map((i) => i.key)).toEqual(['clef:0-4:F2', 'clef:0-4:F3']); // sounding F1, F2
-    expect(items.every((i) => i.targets.length === 1)).toBe(true);
+  it('starts on the D string in 5-string and drop-D tunings too', () => {
+    expect(noteName(TUNINGS.standard5.strings[startString(TUNINGS.standard5)]!)).toBe('D2');
+    expect(noteName(TUNINGS.dropD4.strings[startString(TUNINGS.dropD4)]!)).toBe('D2');
   });
 });
 
-describe('advancing', () => {
-  it('adds the next note only when every prompt is mastered', () => {
-    const s = initialCourse();
-    const stats: Record<string, ItemStats> = { 'fb:0-4:F:E1': mastered() };
-    expect(advance(s, levels, t, stats, 2000).event).toBeNull();
-    stats['fb:0-4:F:D2'] = mastered();
-    const r = advance(s, levels, t, stats, 2000);
-    expect(r.event).toEqual({ kind: 'note-added', letter: 'G' });
-    expect(r.state.introduced).toBe(2);
+describe('fretboard prompts with a twin 12 frets away', () => {
+  it('name the half of the neck; unique spots do not', () => {
+    const levels = courseLevels(t, 20);
+    const byKey = (k: string) => levels.find((l) => l.item.key === k)!.item;
+    expect(byKey('fb:G2:2').zone).toEqual({ min: 0, max: 11 }); // A also at fret 14
+    expect(byKey('fb:G2:14').zone).toEqual({ min: 12, max: 20 });
+    expect(byKey('fb:D2:10').zone).toBeUndefined(); // C: no twin within 20 frets
+  });
+});
+
+describe('clef path', () => {
+  it('outward from the F between the dots, below first', () => {
+    const path = clefPath(t, 20).map((m) => noteName(toWritten(m)));
+    expect(path.slice(0, 7)).toEqual(['F3', 'E3', 'G3', 'D3', 'A3', 'C3', 'B3']);
+  });
+  it('covers every natural the instrument can play', () => {
+    const path = clefPath(t, 20);
+    expect(new Set(path).size).toBe(path.length);
+    expect(Math.min(...path)).toBe(28); // open E
+    expect(Math.max(...path)).toBe(62); // D on the G string, 19th fret (20th is D#)
+  });
+});
+
+describe('levels and advancing', () => {
+  const levels = courseLevels(t, 20);
+
+  it('fretboard levels first, then clef; each adds one prompt', () => {
+    expect(levels[0]!.item.key).toBe('fb:D2:3');
+    const firstClef = fretboardPath(t, 20).length;
+    expect(levels[firstClef - 1]!.stage).toBe('fretboard');
+    expect(levels[firstClef]!.stage).toBe('clef');
+    expect(levels[firstClef]!.item.key).toBe('clef:F3');
+    expect(levelPool(levels, 2).map((i) => i.key)).toEqual(['fb:D2:3', 'fb:D2:2', 'fb:D2:5']);
   });
 
-  it('completes a level after all seven notes; combined regions start with all notes', () => {
+  it('advances once the new prompt is mastered', () => {
     const stats: Record<string, ItemStats> = {};
-    for (const i of levelItems(levels[2]!, t, NOTE_ORDER)) stats[i.key] = mastered();
-    const r = advance({ version: 1, level: 2, introduced: 7 }, levels, t, stats, 2000);
-    expect(r.event).toMatchObject({ kind: 'level-complete', next: { index: 3 } });
-    expect(r.state).toEqual({ version: 1, level: 3, introduced: 7 });
-    expect(startOfLevel(levels[1]!).introduced).toBe(1);
+    expect(advance(initialCourse(), levels, stats, 2000).event).toBeNull();
+    stats['fb:D2:3'] = mastered();
+    const r = advance(initialCourse(), levels, stats, 2000);
+    expect(r.state.level).toBe(1);
+    expect(r.event).toMatchObject({ kind: 'level-complete', learned: { key: 'fb:D2:3' } });
   });
 
-  it('slow answers do not count as mastered', () => {
-    const stats: Record<string, ItemStats> = {
-      'fb:0-4:F:E1': { ...mastered(), rt: 2500 },
-      'fb:0-4:F:D2': mastered(),
+  it('state migration: v1 or junk restarts, v2 is clamped', () => {
+    expect(isV1Course({ version: 1, level: 3, introduced: 2 })).toBe(true);
+    expect(migrateCourse({ version: 1, level: 3, introduced: 2 }, levels.length)).toEqual(
+      initialCourse(),
+    );
+    expect(migrateCourse({ version: 2, level: 999 }, levels.length).level).toBe(levels.length - 1);
+  });
+
+  it('v1 stats carry over to spots, and the course resumes at the first unmastered level', () => {
+    const v1 = {
+      'fb:0-4:F:D2': mastered(), // F on D string, frets 0-4 -> fret 3
+      'fb:0-4:F:E1': mastered(), // F on E string -> fret 1
+      'clef:0-4:F3': mastered(),
     };
-    expect(advance(initialCourse(), levels, t, stats, 2000).event).toBeNull();
+    const migrated = migrateV1Stats(v1, t);
+    expect(Object.keys(migrated).sort()).toEqual(['clef:F3', 'fb:D2:3', 'fb:E1:1']);
+    expect(firstUnmastered(levels, migrated, 2000)).toBe(1); // E on the D string is next
+  });
+});
+
+describe('spaced selector', () => {
+  const levels = courseLevels(t, 20);
+  const pool = levelPool(levels, 9); // 10 prompts, the last is new
+  const newKey = levels[9]!.item.key;
+  const stats: Record<string, ItemStats> = {};
+  for (const i of pool.slice(0, 9)) stats[i.key] = mastered();
+
+  it('about 4 in 10 prompts are the new note; never the same prompt twice in a row', () => {
+    const sel = new SpacedSelector(stats, 2000, () => newKey, rng(11));
+    const recent: string[] = [];
+    let fresh = 0;
+    for (let i = 0; i < 2000; i++) {
+      const it = sel.next(pool, recent);
+      expect(it.key).not.toBe(recent[recent.length - 1]);
+      if (it.key === newKey) fresh++;
+      sel.result(it.key, true);
+      recent.push(it.key);
+    }
+    expect(fresh / 2000).toBeGreaterThan(0.35);
+    expect(fresh / 2000).toBeLessThan(0.55);
   });
 
-  it('migration clamps bad data', () => {
-    expect(migrateCourse(undefined, 12)).toEqual(initialCourse());
-    expect(migrateCourse({ level: 99, introduced: 0 }, 12)).toEqual({
-      version: 1,
-      level: 11,
-      introduced: 1,
-    });
+  it('every earlier note keeps coming back, and a missed one returns soon', () => {
+    const sel = new SpacedSelector(stats, 2000, () => newKey, rng(4));
+    const recent: string[] = [];
+    const seen = new Set<string>();
+    const target = pool[0]!.key;
+    let missedAt = -1;
+    let backAfter = -1;
+    for (let i = 0; i < 200; i++) {
+      const it = sel.next(pool, recent);
+      seen.add(it.key);
+      const wrong = it.key === target && missedAt < 0 && i > 20;
+      if (wrong) missedAt = i;
+      else if (it.key === target && missedAt >= 0 && backAfter < 0) backAfter = i - missedAt;
+      sel.result(it.key, !wrong);
+      recent.push(it.key);
+    }
+    expect(seen.size).toBe(pool.length);
+    expect(missedAt).toBeGreaterThan(0);
+    expect(backAfter).toBeGreaterThan(0);
+    expect(backAfter).toBeLessThanOrEqual(6);
+  });
+
+  it('intervals double on success and reset on a miss', () => {
+    const sel = new SpacedSelector(stats, 2000, () => newKey);
+    const k = pool[0]!.key;
+    expect(sel.intervalOf(k)).toBe(6); // mastered items start spaced out
+    sel.result(k, true);
+    expect(sel.intervalOf(k)).toBe(12);
+    sel.result(k, false);
+    expect(sel.intervalOf(k)).toBe(1);
   });
 });

@@ -44,75 +44,35 @@
   const stats = $derived(statsBy[mode]);
   const sessions = $derived(allSessions.filter((r) => (r.mode ?? 'read') === mode));
 
-  /** Course keys: "fb:<min>-<max>:<letter>:<open string>" and "clef:<min>-<max>:<written>". */
-  interface CourseKey {
-    stage: 'fb' | 'clef';
-    min: number;
-    max: number;
-    rest: string[];
-  }
-  function parseCourseKey(key: string): CourseKey | null {
-    const [stage, range, ...rest] = key.split(':');
-    const m = /^(\d+)-(\d+)$/.exec(range ?? '');
-    if ((stage !== 'fb' && stage !== 'clef') || !m) return null;
-    return { stage, min: Number(m[1]), max: Number(m[2]), rest };
-  }
-
   const t = $derived(tuning());
   const rt = $derived(app.settings.rtTargetMs);
   const names = $derived(app.settings.noteNames);
   const fretCount = $derived(app.settings.fretCount);
 
-  /** Stats for a written pitch, merging spellings (and, in the course, every region). */
+  // Course keys: "fb:<open string>:<fret>" and "clef:<written note>".
+
+  /** Stats for a written pitch, merging its spellings. */
   function pitchStats(w: WrittenMidi): ItemStats | undefined {
     const spellings = spellingKeys(w);
-    if (mode === 'read') return mergeStats(spellings.map((k) => stats[k]));
-    return mergeStats(
-      Object.entries(stats)
-        .filter(([k]) => {
-          const c = parseCourseKey(k);
-          return c?.stage === 'clef' && spellings.includes(c.rest[0] ?? '');
-        })
-        .map(([, v]) => v),
-    );
+    const prefix = mode === 'course' ? 'clef:' : '';
+    return mergeStats(spellings.map((k) => stats[prefix + k]));
   }
 
-  /**
-   * Stats behind one fretboard position. Course: fretboard-stage prompts for that note on
-   * that string, from every region that includes the fret.
-   */
+  /** Stats behind one fretboard position. Course: that exact spot (fretboard stage). */
   function positionStats(string: number, fret: number): ItemStats | undefined {
     const open = t.strings[string]!;
-    const m = sounding(open + fret);
-    if (mode === 'read') return pitchStats(toWritten(m));
-    const name = noteName(m);
-    if (name.includes('#')) return undefined;
-    const letter = name.replace(/-?\d+$/, '');
-    return mergeStats(
-      Object.entries(stats)
-        .filter(([k]) => {
-          const c = parseCourseKey(k);
-          return (
-            c?.stage === 'fb' &&
-            c.rest[0] === letter &&
-            c.rest[1] === noteName(open) &&
-            fret >= c.min &&
-            fret <= c.max
-          );
-        })
-        .map(([, v]) => v),
-    );
+    if (mode === 'read') return pitchStats(toWritten(sounding(open + fret)));
+    return stats[`fb:${noteName(open)}:${fret}`];
   }
 
   /** Readable label for a stats key. */
   function labelKey(key: string): string {
-    const c = parseCourseKey(key);
-    if (!c) return prettyKey(key);
-    const where = `frets ${c.min}–${c.max}`;
-    if (c.stage === 'fb') {
-      return `${c.rest[0]} on ${(c.rest[1] ?? '').replace(/-?\d+$/, '')} string, ${where}`;
+    const [kind, a, b] = key.split(':');
+    if (kind === 'fb' && a && b) {
+      return `${prettyKey(a).replace(/-?\d+$/, '')} string, ${b === '0' ? 'open' : `fret ${b}`}`;
     }
-    return `${prettyKey(c.rest[0] ?? '')} on the staff, ${where}`;
+    if (kind === 'clef' && a) return `${prettyKey(a)} on the staff`;
+    return prettyKey(key);
   }
 
   const marks = $derived.by((): FretMark[] => {
@@ -228,8 +188,7 @@
     <Fretboard tuning={t} {fretCount} leftHanded={app.settings.leftHanded} {marks} />
     <p class="muted small">
       {#if mode === 'course'}
-        From the fretboard stage: each note on each string, across the regions you have practised.
-        Hover a dot for details.
+        From the fretboard stage: every spot you have practised. Hover a dot for details.
       {:else}
         The microphone cannot tell strings apart, so every position of the same pitch shares its
         colour. Hover a dot for details.

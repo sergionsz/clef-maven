@@ -28,7 +28,8 @@ No backend. Ask before adding dependencies beyond those in the plan.
   `staff.ts` (written pitch, staff position, ledger lines, VexFlow keys).
 - `src/drill/`: plain TS. `input.ts` (`InputSource`; `Mic` and `KeyboardSource` implement it),
   `engine.ts` (session state machine; inject `EngineDeps` for a fake clock in tests),
-  `course.ts` (course levels, note order, `levelItems`, `advance`), `modes.ts` (free-practice
+  `course.ts` (one-prompt levels: `fretboardPath`, `clefPath`, `levelPool`, `advance`, v1
+  migration), `modes.ts` (free-practice
   mode `read`: settings, defaults, `buildReadPool`), `selector.ts` (`RandomSelector`,
   `AdaptiveSelector` which reads the stats object live), `results.ts` (session summary).
 - `src/stats/item-stats.ts`: pure per-item maths (EMA update, mastery, selection weight,
@@ -65,11 +66,10 @@ No backend. Ask before adding dependencies beyond those in the plan.
 
 ## Drill rules (engine.ts)
 
-- Every prompt has a list of target pitches; playing any one answers it (a course fretboard
-  prompt on a string that has the note twice in a combined region has two).
+- Every prompt has a list of target pitches; playing any one answers it.
 - Stats keys: Read and play = written note ("F#3", namespace `read`); course =
-  `fb:<min>-<max>:<letter>:<open string>` or `clef:<min>-<max>:<written note>` (namespace
-  `course`). Course position is stored under `course:v1`.
+  `fb:<open string>:<fret>` or `clef:<written note>` (namespace `course`). Course position
+  is stored under `course:v1` as `{ version: 2, level }`.
 
 - Correct: the answer stays up for `settings.holdCorrectMs` (default 1.5 s). Wrong: ghost note, prompt stays; 2 misses or the time
   limit reveal the answer for 2 s and count as missed.

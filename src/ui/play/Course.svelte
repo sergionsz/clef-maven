@@ -2,49 +2,51 @@
   import { onDestroy, onMount } from 'svelte';
   import { SessionEngine, type EngineState } from '../../drill/engine';
   import { KeyboardSource, type InputSource } from '../../drill/input';
-  import { AdaptiveSelector } from '../../drill/selector';
+  import { SpacedSelector } from '../../drill/selector';
   import { summarize, type ResultSummary } from '../../drill/results';
   import type { SessionLength, TimeLimit } from '../../drill/modes';
   import {
-    NOTE_ORDER,
     advance,
     courseLevels,
-    letterStatus,
-    levelItems,
-    lettersFor,
+    firstUnmastered,
+    isV1Course,
+    levelPool,
     migrateCourse,
-    regionLabel,
+    migrateV1Stats,
     stageLabel,
-    startOfLevel,
     type CourseItem,
     type CourseState,
     type Level,
   } from '../../drill/course';
   import { loadCourseRaw, loadStats, saveCourse, saveSession, saveStats } from '../../stats/store';
-  import { updateStats, type ItemStats } from '../../stats/item-stats';
+  import { mastery, updateStats, type ItemStats } from '../../stats/item-stats';
   import { displayName } from '../../music/note';
   import { app, calibration, startMic, tuning, updateSettings } from '../app.svelte';
   import { href } from '../router.svelte';
   import { holdWakeLock } from '../wake-lock';
+  import { HEAT_STAFF_KIND, heatOf, toneOf } from '../heat';
   import Session from './Session.svelte';
   import Results from './Results.svelte';
+  import Fretboard, { type FretMark } from '../Fretboard.svelte';
+  import Staff, { type StaffNote } from '../Staff.svelte';
 
   type Screen = 'overview' | 'session' | 'results';
   let screen = $state<Screen>('overview');
   let error = $state('');
   let loaded = $state(false);
 
-  let course = $state<CourseState>({ version: 1, level: 0, introduced: 1 });
+  let course = $state<CourseState>({ version: 2, level: 0 });
   let stats: Record<string, ItemStats> = {};
-  /** Bumped whenever stats change, so derived statuses recompute. */
+  /** Bumped whenever stats change, so derived views recompute. */
   let statsTick = $state(0);
-  /** Set while reviewing an earlier level (does not move the course position). */
-  let review = $state<Level | null>(null);
+  /** True while reviewing learned notes only (no new note, no advancing). */
+  let reviewing = $state(false);
+  let jumpTarget = $state(0);
 
   let view = $state.raw<EngineState<CourseItem> | null>(null);
   let pool = $state.raw<CourseItem[]>([]);
-  let sessionLevel = $state<Level | null>(null);
   let summary = $state.raw<ResultSummary<CourseItem> | null>(null);
+  let sessionStage = $state<Level['stage']>('fretboard');
   let bestStreak = $state(0);
   let stoppedEarly = $state(false);
   let keyboardOctave = $state<number | null>(null);
@@ -58,20 +60,36 @@
   const t = $derived(tuning());
   const rt = $derived(app.settings.rtTargetMs);
   const names = $derived(app.settings.noteNames);
-  const levels = $derived(courseLevels(app.settings.fretCount));
+  const fretCount = $derived(app.settings.fretCount);
+  const levels = $derived(courseLevels(t, fretCount));
   const current = $derived(levels[course.level] ?? levels[0]!);
   const opts = $derived(app.settings.courseOptions);
   const allStrings = $derived(t.strings.map((_, i) => i));
+  const fbTotal = $derived(levels.filter((l) => l.stage === 'fretboard').length);
+  const learned = $derived(levels.slice(0, course.level));
 
   onMount(async () => {
     const [raw, s] = await Promise.all([loadCourseRaw(), loadStats('course')]);
-    course = migrateCourse(raw, levels.length);
     stats = s;
+    if (isV1Course(raw)) {
+      // The region-based course stored stats per region; carry them over to spots.
+      for (const [k, v] of Object.entries(migrateV1Stats(s, t))) {
+        if (!stats[k] || stats[k]!.attempts < v.attempts) {
+          stats[k] = v;
+          saveStats('course', k, v);
+        }
+      }
+      course = { version: 2, level: firstUnmastered(levels, stats, rt) };
+      saveCourse(course);
+    } else {
+      course = migrateCourse(raw, levels.length);
+    }
+    jumpTarget = course.level;
     statsTick++;
     loaded = true;
     if (app.autoStart) {
       app.autoStart = false;
-      start(null);
+      start(false);
     }
   });
 
@@ -81,21 +99,22 @@
     clearTimeout(messageTimer);
   });
 
-  function letterName(l: string): string {
-    // Any pitch with that letter, displayed without octave (solfège aware).
-    const m = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[l] ?? 0;
-    return displayName(48 + m, { names, octave: false });
-  }
+  const nameOf = (m: number) => displayName(m, { names, octave: false });
+  const stringName = (i: number) => nameOf(t.strings[i]!);
 
-  function status(level: Level, letter: (typeof NOTE_ORDER)[number]) {
-    void statsTick;
-    return letterStatus(level, t, letter, stats, rt);
+  /** "E on the D string (2nd fret)" or "E on the staff". */
+  function describe(item: CourseItem): string {
+    if (item.stage === 'fretboard' && item.position) {
+      const f = item.position.fret;
+      return `${nameOf(item.midi)} on the ${stringName(item.position.string)} string (${f === 0 ? 'open' : `fret ${f}`})`;
+    }
+    return `${displayName(item.written, { names })} on the staff`;
   }
 
   function announce(text: string) {
     message = text;
     clearTimeout(messageTimer);
-    messageTimer = setTimeout(() => (message = ''), 4000);
+    messageTimer = setTimeout(() => (message = ''), 5000);
   }
 
   function teardown() {
@@ -106,17 +125,11 @@
     keyboardOctave = null;
   }
 
-  /** Starts a session on the current level, or a review of `reviewLevel`. */
-  async function start(reviewLevel: Level | null) {
+  /** Starts a session on the current level, or a review of everything learned. */
+  async function start(review: boolean) {
     error = '';
-    review = reviewLevel;
-    const level = reviewLevel ?? current;
-    const letters = reviewLevel ? NOTE_ORDER : lettersFor(course);
-    const items = levelItems(level, t, letters);
-    if (!items.length) {
-      error = 'This level has no notes on your instrument.';
-      return;
-    }
+    reviewing = review && course.level > 0;
+    const items = reviewing ? levelPool(levels, course.level - 1) : levelPool(levels, course.level);
 
     let source: InputSource;
     if (app.settings.practiceInput === 'keyboard') {
@@ -135,11 +148,14 @@
     }
 
     pool = items;
-    sessionLevel = level;
+    sessionStage = reviewing ? 'fretboard' : current.stage;
+    const selector = new SpacedSelector<CourseItem>(stats, rt, () =>
+      reviewing ? null : (levels[course.level]?.item.key ?? null),
+    );
     let recorded = 0;
     const eng = new SessionEngine<CourseItem>({
       pool: items,
-      selector: new AdaptiveSelector(stats, rt),
+      selector,
       length: opts.length,
       timeLimitMs: opts.timeLimit * 1000,
       octaveLenient: false,
@@ -149,7 +165,9 @@
     cleanup.push(source.onEvent((e) => eng.input(e)));
     cleanup.push(
       eng.onChange((s) => {
-        for (; recorded < s.attempts.length; recorded++) record(s.attempts[recorded]!, eng);
+        for (; recorded < s.attempts.length; recorded++) {
+          record(s.attempts[recorded]!, eng, selector);
+        }
         view = { ...s, attempts: [...s.attempts] };
         if (s.phase === 'done') finish(s);
       }),
@@ -162,34 +180,39 @@
     eng.start();
   }
 
-  function record(a: EngineState<CourseItem>['attempts'][number], eng: SessionEngine<CourseItem>) {
+  function record(
+    a: EngineState<CourseItem>['attempts'][number],
+    eng: SessionEngine<CourseItem>,
+    selector: SpacedSelector<CourseItem>,
+  ) {
+    const correct = a.result === 'correct';
+    selector.result(a.item.key, correct);
     stats[a.item.key] = updateStats(
       stats[a.item.key],
-      { correct: a.result === 'correct', responseMs: a.responseMs, octaveSlip: a.octaveSlip },
+      { correct, responseMs: a.responseMs, octaveSlip: a.octaveSlip },
       Date.now(),
     );
     saveStats('course', a.item.key, stats[a.item.key]!);
     statsTick++;
-    if (review) return;
+    if (reviewing) return;
 
-    const r = advance(course, levels, t, stats, rt);
+    const r = advance(course, levels, stats, rt);
     if (!r.event) return;
     course = r.state;
+    jumpTarget = course.level;
     saveCourse(course);
-    const level = levels[course.level]!;
-    if (r.event.kind === 'note-added') {
-      announce(`Every note so far is mastered. New note: ${letterName(r.event.letter)}`);
-    } else if (r.event.next) {
-      const prev = sessionLevel!;
-      announce(
-        `${stageLabel(prev.stage)}, ${regionLabel(prev.region)} complete. Next: ${stageLabel(level.stage)}, ${regionLabel(level.region)}`,
-      );
-    } else {
-      announce('Course complete. Everything is mastered!');
+    if (!r.event.next) {
+      announce('Course complete: every note is learned!');
       return;
     }
-    sessionLevel = level;
-    pool = levelItems(level, t, lettersFor(course));
+    const stageChange = r.event.next.stage !== r.event.learned.stage;
+    announce(
+      stageChange
+        ? `The whole fretboard is learned! Now the bass clef: ${describe(r.event.next.item)}`
+        : `Learned: ${describe(r.event.learned)}. New: ${describe(r.event.next.item)}`,
+    );
+    sessionStage = r.event.next.stage;
+    pool = levelPool(levels, course.level);
     eng.setPool(pool);
   }
 
@@ -203,7 +226,7 @@
       saveSession({
         version: 1,
         mode: 'course',
-        level: sessionLevel?.index,
+        level: course.level,
         at: Date.now(),
         durationMs: performance.now() - s.startedAt,
         total: summary.total,
@@ -220,15 +243,57 @@
     engine?.stop();
   }
 
-  async function jumpTo(level: Level) {
-    course = startOfLevel(level);
+  async function jump() {
+    course = { version: 2, level: jumpTarget };
     await saveCourse(course);
   }
 
-  function levelState(level: Level): 'done' | 'current' | 'ahead' {
-    if (level.index < course.level) return 'done';
-    return level.index === course.level ? 'current' : 'ahead';
-  }
+  // ---- Overview maps ----
+
+  const fbMarks = $derived.by((): FretMark[] => {
+    void statsTick;
+    const marks: FretMark[] = [];
+    for (const l of levels) {
+      if (l.stage !== 'fretboard' || !l.item.position || l.index > course.level) continue;
+      const s = stats[l.item.key];
+      const isNew = l.index === course.level;
+      const heat = heatOf(s, rt);
+      marks.push({
+        ...l.item.position,
+        kind: isNew
+          ? 'target'
+          : heat === 'mastered'
+            ? 'heat-mastered'
+            : heat === 'unseen'
+              ? 'heat-new'
+              : heat === 'new'
+                ? `heat-new-${toneOf(s)}`
+                : `heat-${heat}`,
+        label: isNew ? '?' : nameOf(l.item.midi),
+        title: describe(l.item),
+      });
+    }
+    return marks;
+  });
+
+  const staffNotes = $derived.by((): StaffNote[] => {
+    void statsTick;
+    return levels
+      .filter((l) => l.stage === 'clef' && l.index <= course.level)
+      .map((l) => l.item)
+      .sort((a, b) => a.midi - b.midi)
+      .map((item) => ({
+        midi: item.written,
+        kind:
+          item.key === current.item.key ? 'accent' : HEAT_STAFF_KIND[heatOf(stats[item.key], rt)],
+      }));
+  });
+
+  const reviewCount = $derived(Math.max(0, course.level));
+  const learnedMastered = $derived.by(() => {
+    void statsTick;
+    return learned.filter((l) => mastery(stats[l.item.key], rt) === 'mastered').length;
+  });
 
   const LENGTHS: [SessionLength, string][] = [
     [20, '20 notes'],
@@ -252,44 +317,23 @@
       !['BUTTON', 'SELECT', 'INPUT', 'A'].includes(el.tagName)
     ) {
       e.preventDefault();
-      start(null);
+      start(false);
     }
   }
 </script>
 
 <svelte:window onkeydown={onKey} />
 
-{#snippet levelHeader(level: Level, letters: readonly (typeof NOTE_ORDER)[number][])}
-  <div class="lvl">
-    <span class="lvl-name">
-      {review ? 'Review · ' : ''}{stageLabel(level.stage)} · {regionLabel(level.region)}
-    </span>
-    <span class="chips">
-      {#each letters as l (l)}
-        {@const st = status(level, l)}
-        <span
-          class="chip"
-          class:mastered={st.mastered === st.total}
-          title="{st.mastered} of {st.total} prompts mastered"
-        >
-          {letterName(l)}<small>{st.mastered}/{st.total}</small>
-        </span>
-      {/each}
-    </span>
-  </div>
-{/snippet}
-
-{#if screen === 'session' && view && sessionLevel}
-  {@const lv = sessionLevel}
+{#if screen === 'session' && view}
   <Session
-    prompt={lv.stage === 'fretboard' ? 'name' : 'staff'}
+    prompt="auto"
     {view}
     {pool}
     tuning={t}
-    range={{ min: lv.region.min, max: lv.region.max }}
+    range={{ min: 0, max: fretCount }}
     strings={allStrings}
     timeLimit={opts.timeLimit}
-    fretCount={app.settings.fretCount}
+    {fretCount}
     leftHanded={app.settings.leftHanded}
     {names}
     {keyboardOctave}
@@ -297,20 +341,28 @@
     onStop={stop}
   >
     {#snippet header()}
-      {@render levelHeader(lv, review ? NOTE_ORDER : lettersFor(course))}
+      <div class="lvl">
+        {#if reviewing}
+          <span class="lvl-name">Review · {pool.length} learned notes</span>
+        {:else}
+          <span class="lvl-name">Level {course.level + 1} · {stageLabel(current.stage)}</span>
+          <span class="muted">New: <strong>{describe(current.item)}</strong></span>
+          {#if reviewCount}<span class="muted">+ {reviewCount} to review</span>{/if}
+        {/if}
+      </div>
     {/snippet}
   </Session>
 {:else if screen === 'results' && summary}
   <Results
-    display={sessionLevel?.stage === 'fretboard' ? 'positions' : 'staff'}
+    display={sessionStage === 'fretboard' ? 'positions' : 'staff'}
     tuning={t}
-    fretCount={app.settings.fretCount}
+    {fretCount}
     leftHanded={app.settings.leftHanded}
     {summary}
     {bestStreak}
     {stoppedEarly}
     {names}
-    onAgain={() => start(review)}
+    onAgain={() => start(reviewing)}
     onSetup={() => (screen = 'overview')}
   />
 {:else if loaded}
@@ -318,63 +370,67 @@
     <div>
       <h1>Course</h1>
       <p class="muted">
-        Learn the fretboard one note and one region at a time, then the bass clef the same way.
+        One new note at a time, with everything you've learned coming back for review. First the
+        fretboard, then the bass clef.
       </p>
     </div>
-    <button class="primary start" onclick={() => start(null)} disabled={app.starting}>
-      {app.starting
-        ? 'Starting…'
-        : course.level === 0 && course.introduced === 1
-          ? 'Start'
-          : 'Continue'}
+    <button class="primary start" onclick={() => start(false)} disabled={app.starting}>
+      {app.starting ? 'Starting…' : course.level === 0 ? 'Start' : 'Continue'}
     </button>
   </div>
   {#if error}<p class="bad">{error}</p>{/if}
 
   <section class="card now">
-    <div class="muted small">Now</div>
-    {@render levelHeader(current, lettersFor(course))}
+    <div class="now-head">
+      <span class="lvl-name">Level {course.level + 1} of {levels.length}</span>
+      <span class="muted">{stageLabel(current.stage)}</span>
+    </div>
+    <p class="new">New note: <strong>{describe(current.item)}</strong></p>
     <p class="muted small">
-      {#if current.stage === 'fretboard'}
-        You'll see a note name and a string; play it on that string within {regionLabel(
-          current.region,
-        )}.
-      {:else}
-        You'll see a note on the staff; play that exact pitch anywhere within {regionLabel(
-          current.region,
-        )}.
+      {#if reviewCount}
+        Sessions mix it with the {reviewCount} notes learned so far ({learnedMastered} currently mastered),
+        on a spaced schedule.
       {/if}
-      A new note is added once every prompt so far is mastered (5 tries, 90% right, under {rt /
-        1000} s).
+      The next note opens once this one is mastered: 5 tries, 90% right, under {rt / 1000} s.
+    </p>
+    <div class="bars">
+      <div>
+        <span class="muted small">Fretboard</span>
+        <div class="bar">
+          <div style:width="{(Math.min(course.level, fbTotal) / fbTotal) * 100}%"></div>
+        </div>
+        <span class="small">{Math.min(course.level, fbTotal)} / {fbTotal} spots</span>
+      </div>
+      <div>
+        <span class="muted small">Bass clef</span>
+        <div class="bar">
+          <div
+            style:width="{(Math.max(0, course.level - fbTotal) / (levels.length - fbTotal)) * 100}%"
+          ></div>
+        </div>
+        <span class="small"
+          >{Math.max(0, course.level - fbTotal)} / {levels.length - fbTotal} notes</span
+        >
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Fretboard so far</h2>
+    <Fretboard tuning={t} {fretCount} leftHanded={app.settings.leftHanded} marks={fbMarks} />
+    <p class="muted small">
+      Learned spots are coloured by how well you know them; the new one is marked "?".
     </p>
   </section>
 
-  <div class="layout">
+  {#if staffNotes.length}
     <section class="card">
-      <h2>Levels</h2>
-      {#each ['fretboard', 'clef'] as stage (stage)}
-        <h3>{stageLabel(stage as Level['stage'])}</h3>
-        <ol class="levels">
-          {#each levels.filter((l) => l.stage === stage) as level (level.index)}
-            {@const ls = levelState(level)}
-            <li class={ls}>
-              <span class="mark">{ls === 'done' ? '✓' : ls === 'current' ? '▶' : ''}</span>
-              <span class="lname">
-                {regionLabel(level.region)}{level.region.combined ? ' (combined)' : ''}
-              </span>
-              {#if ls === 'done'}
-                <button class="small-btn" onclick={() => start(level)}>Review</button>
-              {:else if ls === 'ahead'}
-                <button class="small-btn" onclick={() => jumpTo(level)}>Skip to here</button>
-              {:else}
-                <span class="muted small">current</span>
-              {/if}
-            </li>
-          {/each}
-        </ol>
-      {/each}
+      <h2>Bass clef so far</h2>
+      <Staff notes={staffNotes} scale={1.3} />
     </section>
+  {/if}
 
+  <div class="layout">
     <section class="card options">
       <h2>Session</h2>
       <fieldset>
@@ -424,6 +480,33 @@
         </div>
       </fieldset>
     </section>
+
+    <section class="card options">
+      <h2>Review and jump</h2>
+      <div>
+        <button onclick={() => start(true)} disabled={course.level === 0}>
+          Review learned notes only
+        </button>
+        <p class="muted small">Practise what you know without a new note.</p>
+      </div>
+      <div class="jump">
+        <label>
+          Go to level
+          <select bind:value={jumpTarget}>
+            {#each levels as l (l.index)}
+              <option value={l.index}
+                >{l.index + 1}. {stageLabel(l.stage)}: {describe(l.item)}</option
+              >
+            {/each}
+          </select>
+        </label>
+        <button onclick={jump} disabled={jumpTarget === course.level}>Go</button>
+      </div>
+      <p class="muted small">
+        Jumping back makes that the new note again; jumping ahead treats every earlier note as
+        learned (they join the review).
+      </p>
+    </section>
   </div>
 {/if}
 
@@ -441,119 +524,94 @@
   }
   .head p {
     margin: 0.25rem 0 0;
+    max-width: 52rem;
   }
   h2 {
     font-size: 1.1rem;
     margin: 0 0 0.75rem;
   }
-  h3 {
-    font-size: 0.95rem;
-    margin: 0.75rem 0 0.25rem;
-    color: var(--muted);
+  section {
+    margin-bottom: 1rem;
   }
   .start {
     font-size: 1.2rem;
     min-width: 9rem;
     min-height: 52px;
   }
-  .now {
-    margin-bottom: 1rem;
-  }
-  .now p {
-    margin: 0.5rem 0 0;
-  }
-  .small {
-    font-size: 0.9rem;
-  }
-  .lvl {
+  .now-head {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem 1rem;
-    align-items: center;
-    justify-content: center;
-  }
-  .now .lvl {
-    justify-content: flex-start;
-    margin-top: 0.25rem;
+    gap: 1rem;
+    align-items: baseline;
   }
   .lvl-name {
     font-weight: 700;
     font-size: 1.1rem;
   }
-  .chips {
+  .new {
+    font-size: 1.3rem;
+    margin: 0.4rem 0;
+  }
+  .small {
+    font-size: 0.9rem;
+  }
+  .now p.small {
+    margin: 0;
+  }
+  .bars {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.5rem;
+    margin-top: 0.75rem;
+  }
+  .bars > div {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 0.6rem;
+    align-items: center;
+  }
+  .bar {
+    height: 8px;
+    border-radius: 4px;
+    background: var(--meter-bg);
+    overflow: hidden;
+  }
+  .bar > div {
+    height: 100%;
+    background: var(--good);
+  }
+  .lvl {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.35rem;
-  }
-  .chip {
-    display: inline-flex;
+    gap: 0.4rem 1rem;
     align-items: baseline;
-    gap: 0.25rem;
-    padding: 0.15rem 0.6rem;
-    border-radius: 999px;
-    border: 2px solid var(--border);
-    font-weight: 700;
-  }
-  .chip small {
-    font-weight: 500;
-    color: var(--muted);
-    font-size: 0.75rem;
-  }
-  .chip.mastered {
-    border-color: var(--good);
-    color: var(--good);
+    justify-content: center;
   }
   .layout {
     display: grid;
-    grid-template-columns: 1fr minmax(300px, 400px);
+    grid-template-columns: 1fr 1fr;
     gap: 1rem;
     align-items: start;
   }
   @media (max-width: 860px) {
-    .layout {
+    .layout,
+    .bars {
       grid-template-columns: 1fr;
     }
-  }
-  .levels {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-    display: grid;
-    gap: 0.25rem;
-  }
-  .levels li {
-    display: grid;
-    grid-template-columns: 1.5rem 1fr auto;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.3rem 0.5rem;
-    border-radius: 8px;
-  }
-  .levels li.current {
-    background: color-mix(in srgb, var(--accent) 15%, transparent);
-    font-weight: 600;
-  }
-  .levels li.done .mark {
-    color: var(--good);
-  }
-  .levels li.ahead .lname {
-    color: var(--muted);
-  }
-  .small-btn {
-    min-height: 32px;
-    padding: 0.2rem 0.7rem;
-    font-size: 0.85rem;
   }
   .options {
     display: grid;
     gap: 1rem;
+  }
+  .options p {
+    margin: 0.35rem 0 0;
   }
   fieldset {
     border: none;
     margin: 0;
     padding: 0;
   }
-  legend {
+  legend,
+  label {
     font-size: 0.9rem;
     color: var(--muted);
     margin-bottom: 0.35rem;
@@ -572,6 +630,20 @@
     border-color: var(--accent);
     color: var(--accent-text);
     font-weight: 600;
+  }
+  .jump {
+    display: flex;
+    gap: 0.5rem;
+    align-items: end;
+  }
+  .jump label {
+    display: grid;
+    gap: 0.25rem;
+    flex: 1;
+    min-width: 0;
+  }
+  .jump select {
+    width: 100%;
   }
   .note {
     margin: 0.5rem 0 0;

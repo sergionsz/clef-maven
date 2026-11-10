@@ -8,7 +8,7 @@
   import Staff, { type StaffNote } from '../Staff.svelte';
   import Fretboard, { type FretMark } from '../Fretboard.svelte';
 
-  type Item = PoolItem & { string?: number };
+  type Item = PoolItem & { string?: number; zone?: { min: number; max: number } };
 
   let {
     prompt,
@@ -26,8 +26,11 @@
     message = '',
     onStop,
   }: {
-    /** 'staff': a note on the staff. 'name': a note name on a given string. */
-    prompt: 'staff' | 'name';
+    /**
+     * 'staff': a note on the staff. 'name': a note name on a given string.
+     * 'auto': per item (items with a string are named, the rest go on the staff).
+     */
+    prompt: 'staff' | 'name' | 'auto';
     view: EngineState<Item>;
     /** Every item that can come up; sizes the staff so it never jumps. */
     pool: readonly Item[];
@@ -50,6 +53,9 @@
   } = $props();
 
   const item = $derived(view.current);
+  const kind = $derived(
+    prompt === 'auto' ? (item?.string !== undefined ? 'name' : 'staff') : prompt,
+  );
   const prefer = $derived(item?.pref === 'flats' ? ('flat' as const) : ('sharp' as const));
   const nameOf = (m: number) => displayName(m, { names, prefer, octave: false });
   const answered = $derived(view.phase === 'correct' || view.phase === 'revealed');
@@ -97,7 +103,7 @@
 
   const marks = $derived.by((): FretMark[] => {
     if (!item || !answered) return [];
-    if (prompt === 'name' && item.string !== undefined) {
+    if (kind === 'name' && item.string !== undefined) {
       const open = tuning.strings[item.string]!;
       // Where it was played (correct), or every place on that string it could be (revealed).
       const shown = view.phase === 'correct' ? view.found : item.targets;
@@ -113,7 +119,7 @@
 
   // Fretboard prompts light up only the string to play.
   const boardStrings = $derived(
-    prompt === 'name' && item?.string !== undefined ? [item.string] : strings,
+    kind === 'name' && item?.string !== undefined ? [item.string] : strings,
   );
 
   let now = $state(performance.now());
@@ -141,7 +147,7 @@
 <svelte:window onkeydown={onKey} />
 
 <div
-  class="session prompt-{prompt}"
+  class="session prompt-{kind}"
   data-phase={view.phase}
   data-target={item?.midi ?? ''}
   data-targets={item?.targets.join(',') ?? ''}
@@ -166,11 +172,14 @@
   </div>
 
   <div class="stage">
-    {#if prompt === 'name' && item}
+    {#if kind === 'name' && item}
       <div class="ask" class:good={view.phase === 'correct'}>
         <div class="name">{nameOf(item.midi)}</div>
         {#if item.string !== undefined}
-          <div class="where">on the <strong>{stringName(item.string)}</strong> string</div>
+          <div class="where">
+            on the <strong>{stringName(item.string)}</strong> string{#if item.zone}, frets
+              <strong>{item.zone.min}–{item.zone.max}</strong>{/if}
+          </div>
         {/if}
       </div>
     {:else}
@@ -211,9 +220,9 @@
       {fretCount}
       {leftHanded}
       {marks}
-      {range}
+      range={kind === 'name' && item?.zone ? item.zone : range}
       activeStrings={boardStrings}
-      stringGap={prompt === 'name' ? 36 : 30}
+      stringGap={kind === 'name' ? 36 : 30}
     />
   </div>
 
