@@ -6,6 +6,7 @@
   import InputCheck from './ui/InputCheck.svelte';
   import Record from './dev/Record.svelte';
   import Gallery from './dev/Gallery.svelte';
+  import ReadAndPlay from './ui/play/ReadAndPlay.svelte';
   import DebugOverlay from './ui/DebugOverlay.svelte';
 
   onMount(() => {
@@ -20,7 +21,7 @@
   {/if}
 </header>
 
-<main class:wide={router.route === 'gallery'}>
+<main class:wide={router.route === 'gallery' || router.route === 'read'}>
   {#if !app.loaded}
     <p class="muted">Loading…</p>
   {:else if router.route === 'check'}
@@ -29,6 +30,8 @@
     <Record />
   {:else if router.route === 'gallery'}
     <Gallery />
+  {:else if router.route === 'read'}
+    <ReadAndPlay />
   {:else}
     <Home />
   {/if}

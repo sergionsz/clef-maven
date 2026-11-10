@@ -6,7 +6,8 @@
     /** Written pitch (use toWritten on a sounding pitch). */
     midi: WrittenMidi;
     pref?: AccidentalPref;
-    kind?: 'normal' | 'ghost' | 'good' | 'bad';
+    /** 'hidden' keeps the note's space without drawing it (avoids layout jumps). */
+    kind?: 'normal' | 'ghost' | 'good' | 'bad' | 'accent' | 'hidden';
     /** Text under the note, e.g. its name. */
     label?: string;
   }
@@ -41,12 +42,15 @@
     /** Staff positions always kept in view, so prompts do not jump around. */
     minTop = TOP_LINE + 4,
     minBottom = -6,
+    reserveLabel = false,
     title,
   }: {
     notes: StaffNote[];
     scale?: number;
     minTop?: number;
     minBottom?: number;
+    /** Always leave room for labels under the notes. */
+    reserveLabel?: boolean;
     title?: string;
   } = $props();
 
@@ -68,7 +72,7 @@
     host.replaceChildren();
     const spelled = notes.map((n) => spellWritten(n.midi, n.pref ?? 'sharps'));
     const positions = spelled.map(staffPosition);
-    const hasLabels = notes.some((n) => n.label);
+    const hasLabels = reserveLabel || notes.some((n) => n.label);
     const top = Math.max(minTop, ...positions.map((p) => p + 3));
     const bottom = Math.min(minBottom, ...positions.map((p) => p - 3)) - (hasLabels ? 5 : 0);
     const staffTopY = ((top - TOP_LINE) / 2) * SPACE;
@@ -86,6 +90,8 @@
       ghost: cssVar('--muted'),
       good: cssVar('--good'),
       bad: cssVar('--bad'),
+      accent: cssVar('--accent'),
+      hidden: 'transparent',
     };
     ctx.setFillStyle(ink);
     ctx.setStrokeStyle(ink);
@@ -137,7 +143,7 @@
 
   $effect(() => {
     // Re-render when notes, size, scale, ready state or colour scheme change.
-    void [notes, width, scale, ready, scheme, minTop, minBottom];
+    void [notes, width, scale, ready, scheme, minTop, minBottom, reserveLabel];
     render();
   });
 </script>

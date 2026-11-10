@@ -25,9 +25,13 @@ No backend. Ask before adding dependencies beyond those in the plan.
   side and maps times onto `performance.now()`.
 - `src/music/`: plain TS. `note.ts` (MIDI, names), `bass.ts` (tunings, positions),
   `staff.ts` (written pitch, staff position, ledger lines, VexFlow keys).
+- `src/drill/`: plain TS. `input.ts` (`InputSource`; `Mic` and `KeyboardSource` implement it),
+  `engine.ts` (session state machine; inject `EngineDeps` for a fake clock in tests),
+  `modes.ts` (mode settings, defaults, `buildReadPool`), `selector.ts` (`RandomSelector`;
+  M4 adds the adaptive one), `results.ts` (session summary).
 - `src/stats/store.ts`: settings and stats in IndexedDB, versioned with a migration function.
 - `src/ui/`: Svelte screens; `app.svelte.ts` holds shared state. Hash routes:
-  `#/`, `#/check`, `#/dev/record`, `#/dev/gallery`. `?debug` shows the detector overlay.
+  `#/`, `#/check`, `#/play/read`, `#/dev/record`, `#/dev/gallery`. `?debug` shows the detector overlay.
   `Staff.svelte` (VexFlow; takes `WrittenMidi`; colours read from CSS variables, re-rendered
   on theme change) and `Fretboard.svelte` (hand-written SVG; geometry in
   `fretboard-geometry.ts`; low string at the bottom; open-string marks left of the nut).
@@ -54,3 +58,12 @@ No backend. Ask before adding dependencies beyond those in the plan.
 - Stabilizer: an event needs a new onset (level rise ≥ 6 dB over two hops, or a non-harmonic
   pitch move > 0.7 semitone), then 3 frames on one semitone within ±40 cents and with
   ≤ 25 cents spread (rejects notes passed through in a slide).
+
+## Drill rules (engine.ts)
+
+- Correct: next prompt after 400 ms. Wrong: ghost note, prompt stays; 2 misses or the time
+  limit reveal the answer for 2 s and count as missed.
+- Events whose onset is before the prompt appeared are ignored (late detection, ringing notes).
+- Response time = prompt shown to the onset of the correct note.
+- Keyboard source (testing): digits 0 to 4 set the sounding octave, letters a to g play,
+  Shift = sharp. e2e tests read the target from `.session[data-target]`.

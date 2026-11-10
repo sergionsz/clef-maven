@@ -16,6 +16,8 @@ export const app = $state({
   mic: null as Mic | null,
   micError: '',
   starting: false,
+  /** Set by Home's quick start so the drill screen starts at once. */
+  autoStart: false,
 });
 
 export const debugEnabled =

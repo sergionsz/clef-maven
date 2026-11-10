@@ -30,3 +30,13 @@ describe('settings migration', () => {
     expect(m.inputs).toEqual({});
   });
 });
+
+describe('settings migration: modes', () => {
+  it('fills missing mode fields from defaults and keeps saved ones', () => {
+    const m = migrateSettings({ version: 1, modes: { read: { fretMax: 9 } } });
+    expect(m.modes.read.fretMax).toBe(9);
+    expect(m.modes.read.fretMin).toBe(0);
+    expect(m.modes.read.accidentals).toBe('naturals');
+    expect(m.practiceInput).toBe('mic');
+  });
+});

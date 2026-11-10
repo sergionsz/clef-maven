@@ -36,6 +36,7 @@ export function micSupported(): boolean {
  * Frame and event times are on the performance.now() clock, in ms.
  */
 export class Mic {
+  readonly kind = 'mic' as const;
   readonly ctx: AudioContext;
   readonly analyzer: Analyzer;
   readonly deviceLabel: string;
