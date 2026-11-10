@@ -1,11 +1,25 @@
 <script lang="ts" module>
-  export type MarkKind = 'target' | 'answer' | 'found' | 'missed' | 'ghost';
+  export type MarkKind =
+    | 'target'
+    | 'answer'
+    | 'found'
+    | 'missed'
+    | 'ghost'
+    | 'heat-new'
+    | 'heat-new-bad'
+    | 'heat-new-warn'
+    | 'heat-new-good'
+    | 'heat-weak'
+    | 'heat-learning'
+    | 'heat-mastered';
 
   export interface FretMark {
     string: number;
     fret: number;
     kind: MarkKind;
     label?: string;
+    /** Tooltip. */
+    title?: string;
   }
 </script>
 
@@ -123,7 +137,9 @@
     {@const cx = x(L.noteX(m.fret))}
     {@const cy = L.stringY(m.string)}
     <g class="mark {m.kind}">
-      <circle {cx} {cy} r={stringGap * 0.42} />
+      <circle {cx} {cy} r={stringGap * 0.42}>
+        {#if m.title}<title>{m.title}</title>{/if}
+      </circle>
       {#if m.label}
         <text x={cx} y={cy + 4.5}>{m.label}</text>
       {/if}
@@ -218,6 +234,46 @@
     opacity: 0.6;
   }
   .ghost text {
+    fill: var(--bg);
+  }
+  .heat-new circle {
+    fill: var(--surface);
+    stroke: var(--text);
+    stroke-width: 2;
+  }
+  .heat-weak circle {
+    fill: var(--bad);
+    stroke: var(--bad);
+  }
+  .heat-learning circle {
+    fill: var(--warn);
+    stroke: var(--warn);
+  }
+  .heat-mastered circle {
+    fill: var(--good);
+    stroke: var(--good);
+  }
+  .heat-new-bad circle,
+  .heat-new-warn circle,
+  .heat-new-good circle {
+    fill: var(--surface);
+    stroke-width: 4;
+  }
+  .heat-new-bad circle {
+    stroke: var(--bad);
+  }
+  .heat-new-warn circle {
+    stroke: var(--warn);
+  }
+  .heat-new-good circle {
+    stroke: var(--good);
+  }
+  .heat-new text {
+    fill: var(--text);
+  }
+  .heat-weak text,
+  .heat-learning text,
+  .heat-mastered text {
     fill: var(--bg);
   }
 </style>

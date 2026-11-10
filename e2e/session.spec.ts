@@ -1,26 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
-
-const LETTERS = ['C', 'C', 'D', 'D', 'E', 'F', 'F', 'G', 'G', 'A', 'A', 'B'];
-const SHARP = [1, 3, 6, 8, 10];
-
-/** Plays a sounding MIDI note on the keyboard input source. */
-async function play(page: Page, midi: number) {
-  const octave = Math.floor(midi / 12) - 1;
-  const pc = midi % 12;
-  await page.keyboard.press(String(octave));
-  await page.keyboard.press(
-    SHARP.includes(pc) ? `Shift+${LETTERS[pc]}` : LETTERS[pc]!.toLowerCase(),
-  );
-}
-
-async function waitForPrompt(page: Page, after: string | null): Promise<string> {
-  const session = page.locator('.session');
-  await expect(session).toHaveAttribute('data-phase', 'prompt');
-  if (after !== null) {
-    await expect.poll(async () => (await session.getAttribute('data-shown')) !== after).toBe(true);
-  }
-  return (await session.getAttribute('data-shown'))!;
-}
+import { expect, test } from '@playwright/test';
+import { play, waitForPrompt } from './helpers';
 
 test('a 20-note Read and play session with the keyboard source', async ({ page }) => {
   await page.goto('/#/play/read');
@@ -88,5 +67,7 @@ test('fake microphone playing A1 answers an A1 prompt', async ({ page }) => {
   const session = page.locator('.session');
   await expect(session).toHaveAttribute('data-target', '33');
   await expect(session).toHaveAttribute('data-phase', 'correct', { timeout: 10_000 });
-  await expect(page.locator('.count')).toHaveText('1 / 20');
+  // The fake mic keeps looping A1 plucks, so several prompts may already be answered.
+  await expect(page.locator('.count')).toHaveText(/^[1-9]\d* \/ 20$/);
+  await expect(session).not.toHaveAttribute('data-phase', 'revealed');
 });

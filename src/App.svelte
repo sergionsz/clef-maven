@@ -7,6 +7,8 @@
   import Record from './dev/Record.svelte';
   import Gallery from './dev/Gallery.svelte';
   import ReadAndPlay from './ui/play/ReadAndPlay.svelte';
+  import Progress from './ui/Progress.svelte';
+  import Settings from './ui/Settings.svelte';
   import DebugOverlay from './ui/DebugOverlay.svelte';
 
   onMount(() => {
@@ -15,13 +17,21 @@
 </script>
 
 <header>
-  <a class="brand" href={href('home')}>Bass Reading Trainer</a>
-  {#if app.mic}
-    <span class="live" title={app.mic.deviceLabel}>● listening</span>
-  {/if}
+  <a class="brand" href={href('home')}>Clef Maven</a>
+  <nav>
+    {#if app.mic}
+      <span class="live" title={app.mic.deviceLabel}>● listening</span>
+    {/if}
+    <a href={href('progress')} aria-current={router.route === 'progress' ? 'page' : undefined}
+      >Progress</a
+    >
+    <a href={href('settings')} aria-current={router.route === 'settings' ? 'page' : undefined}
+      >Settings</a
+    >
+  </nav>
 </header>
 
-<main class:wide={router.route === 'gallery' || router.route === 'read'}>
+<main class:wide={['gallery', 'read', 'progress'].includes(router.route)}>
   {#if !app.loaded}
     <p class="muted">Loading…</p>
   {:else if router.route === 'check'}
@@ -32,6 +42,10 @@
     <Gallery />
   {:else if router.route === 'read'}
     <ReadAndPlay />
+  {:else if router.route === 'progress'}
+    <Progress />
+  {:else if router.route === 'settings'}
+    <Settings />
   {:else}
     <Home />
   {/if}
@@ -54,6 +68,19 @@
     color: var(--text);
     text-decoration: none;
     font-weight: 700;
+  }
+  nav {
+    display: flex;
+    gap: 1.25rem;
+    align-items: center;
+  }
+  nav a {
+    color: var(--muted);
+    text-decoration: none;
+  }
+  nav a:hover,
+  nav a[aria-current='page'] {
+    color: var(--text);
   }
   .live {
     color: var(--good);

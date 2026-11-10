@@ -20,8 +20,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg'],
       manifest: {
-        name: 'Bass Reading Trainer',
-        short_name: 'Bass Reader',
+        name: 'Clef Maven',
+        short_name: 'Clef Maven',
         description: 'Learn to read bass clef by playing a real bass.',
         theme_color: '#1b1d23',
         background_color: '#1b1d23',

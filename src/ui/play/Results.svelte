@@ -8,6 +8,7 @@
     summary,
     bestStreak,
     stoppedEarly,
+    mastered = 0,
     names,
     onAgain,
     onSetup,
@@ -15,6 +16,8 @@
     summary: ResultSummary<PoolItem>;
     bestStreak: number;
     stoppedEarly: boolean;
+    /** Share of the current note pool that is mastered. */
+    mastered?: number;
     names: 'letters' | 'solfege';
     onAgain: () => void;
     onSetup: () => void;
@@ -59,6 +62,14 @@
       </div>
     </div>
   </div>
+
+  {#if mastered >= 0.8}
+    <p class="card suggest">
+      <strong>{Math.round(mastered * 100)}% of these notes are mastered.</strong>
+      Ready for more? Try widening the fret range or adding a string.
+      <a href="#/play/read" onclick={onSetup}>Change settings</a>
+    </p>
+  {/if}
 
   <div class="lists">
     {#if summary.slowest.length}
@@ -124,6 +135,10 @@
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
     gap: 1rem;
     margin-top: 1rem;
+  }
+  .suggest {
+    margin: 1rem 0 0;
+    border-color: var(--good);
   }
   .actions {
     display: flex;

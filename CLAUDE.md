@@ -1,4 +1,4 @@
-# Bass Reading Trainer
+# Clef Maven (Bass Reading Trainer)
 
 Browser app that shows a note, listens to a real bass, and scores what is played.
 The full plan is in `Bass Reading Trainer — Implementation Plan.md`.
@@ -27,11 +27,13 @@ No backend. Ask before adding dependencies beyond those in the plan.
   `staff.ts` (written pitch, staff position, ledger lines, VexFlow keys).
 - `src/drill/`: plain TS. `input.ts` (`InputSource`; `Mic` and `KeyboardSource` implement it),
   `engine.ts` (session state machine; inject `EngineDeps` for a fake clock in tests),
-  `modes.ts` (mode settings, defaults, `buildReadPool`), `selector.ts` (`RandomSelector`;
-  M4 adds the adaptive one), `results.ts` (session summary).
-- `src/stats/store.ts`: settings and stats in IndexedDB, versioned with a migration function.
+  `modes.ts` (mode settings, defaults, `buildReadPool`), `selector.ts` (`RandomSelector`,
+  `AdaptiveSelector` which reads the stats object live), `results.ts` (session summary).
+- `src/stats/item-stats.ts`: pure per-item maths (EMA update, mastery, selection weight,
+  merging spellings). `src/stats/store.ts`: IndexedDB keys `settings:v1`, `sessions:v1`,
+  `stats:v1:<mode>:<item>`; every object versioned with a migration; JSON export/import.
 - `src/ui/`: Svelte screens; `app.svelte.ts` holds shared state. Hash routes:
-  `#/`, `#/check`, `#/play/read`, `#/dev/record`, `#/dev/gallery`. `?debug` shows the detector overlay.
+  `#/`, `#/check`, `#/play/read`, `#/progress`, `#/settings`, `#/dev/record`, `#/dev/gallery`. `?debug` shows the detector overlay.
   `Staff.svelte` (VexFlow; takes `WrittenMidi`; colours read from CSS variables, re-rendered
   on theme change) and `Fretboard.svelte` (hand-written SVG; geometry in
   `fretboard-geometry.ts`; low string at the bottom; open-string marks left of the nut).
@@ -67,3 +69,10 @@ No backend. Ask before adding dependencies beyond those in the plan.
 - Response time = prompt shown to the onset of the correct note.
 - Keyboard source (testing): digits 0 to 4 set the sounding octave, letters a to g play,
   Shift = sharp. e2e tests read the target from `.session[data-target]`.
+
+## Stats
+
+- Read and play items are written notes keyed by spelled name ("F#3" and "Gb3" are separate
+  items). When showing a pitch, merge over `spellingKeys(written)`; never list a natural's
+  key twice (that double-counts attempts).
+- Stats are updated after every attempt, so the adaptive selector reacts within a session.

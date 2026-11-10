@@ -1,4 +1,5 @@
-import { get, set } from 'idb-keyval';
+import { clear, entries, get, set, setMany } from 'idb-keyval';
+import { DEFAULT_RT_TARGET_MS, migrateItemStats, type ItemStats } from './item-stats';
 import { MODES, type ModeId, type ModeSettings } from '../drill/modes';
 import type { TuningId } from '../music/bass';
 import type { InputChannel } from '../audio/mic';
@@ -23,6 +24,8 @@ export interface Settings {
   noteNames: 'letters' | 'solfege';
   /** Where drills listen: the mic, or the computer keyboard for testing. */
   practiceInput: 'mic' | 'keyboard';
+  /** Response time a note must beat to count as mastered, ms. */
+  rtTargetMs: number;
   modes: Record<ModeId, ModeSettings>;
   lastMode?: ModeId;
   /** Keyed by input device id ("default" when unknown). */
@@ -38,6 +41,7 @@ export function defaultSettings(): Settings {
     channel: 'mix',
     noteNames: 'letters',
     practiceInput: 'mic',
+    rtTargetMs: DEFAULT_RT_TARGET_MS,
     modes: { read: { ...MODES.read.defaults, strings: [...MODES.read.defaults.strings] } },
     inputs: {},
   };
@@ -114,4 +118,114 @@ export async function saveSession(rec: SessionRecord): Promise<void> {
   } catch (err) {
     console.warn('Could not save session', err);
   }
+}
+
+// ---- Per-item stats: stats:v1:<mode>:<item> ----
+
+export const statsKey = (mode: ModeId, item: string) => `stats:v1:${mode}:${item}`;
+
+export async function loadStats(mode: ModeId): Promise<Record<string, ItemStats>> {
+  const out: Record<string, ItemStats> = {};
+  try {
+    const prefix = `stats:v1:${mode}:`;
+    for (const [k, v] of await entries()) {
+      if (typeof k !== 'string' || !k.startsWith(prefix)) continue;
+      const rec = migrateItemStats(v);
+      if (rec) out[k.slice(prefix.length)] = rec;
+    }
+  } catch (err) {
+    console.warn('Could not load stats', err);
+  }
+  return out;
+}
+
+export async function saveStats(mode: ModeId, item: string, rec: ItemStats): Promise<void> {
+  try {
+    await set(statsKey(mode, item), plainCopy(rec));
+  } catch (err) {
+    console.warn('Could not save stats', err);
+  }
+}
+
+// ---- Export / import ----
+
+export const EXPORT_FORMAT = 'clef-maven-progress';
+
+export interface ExportFile {
+  format: typeof EXPORT_FORMAT;
+  version: 1;
+  exportedAt: string;
+  settings: Settings;
+  sessions: SessionRecord[];
+  /** Keyed by full storage key, e.g. "stats:v1:read:F#3". */
+  stats: Record<string, ItemStats>;
+}
+
+export async function exportAll(): Promise<ExportFile> {
+  const stats: Record<string, ItemStats> = {};
+  for (const [k, v] of await entries()) {
+    if (typeof k === 'string' && k.startsWith('stats:v1:')) {
+      const rec = migrateItemStats(v);
+      if (rec) stats[k] = rec;
+    }
+  }
+  return {
+    format: EXPORT_FORMAT,
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    settings: await loadSettings(),
+    sessions: await loadSessions(),
+    stats,
+  };
+}
+
+/** Checks an import file; returns a readable problem, or the parsed data. */
+export function parseImport(
+  text: string,
+): { ok: true; data: ExportFile } | { ok: false; error: string } {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { ok: false, error: 'That file is not valid JSON.' };
+  }
+  const r = raw as Partial<ExportFile>;
+  if (!r || r.format !== EXPORT_FORMAT) {
+    return { ok: false, error: 'That file is not a Clef Maven progress export.' };
+  }
+  const stats: Record<string, ItemStats> = {};
+  for (const [k, v] of Object.entries(r.stats ?? {})) {
+    const rec = migrateItemStats(v);
+    if (k.startsWith('stats:v1:') && rec) stats[k] = rec;
+  }
+  return {
+    ok: true,
+    data: {
+      format: EXPORT_FORMAT,
+      version: 1,
+      exportedAt: String(r.exportedAt ?? ''),
+      settings: migrateSettings(r.settings),
+      sessions: Array.isArray(r.sessions) ? r.sessions.slice(-MAX_SESSIONS) : [],
+      stats,
+    },
+  };
+}
+
+/**
+ * Replaces progress and settings on this device with the imported data. Input calibration
+ * for this device's own microphones is kept, since device ids differ between machines.
+ */
+export async function importAll(data: ExportFile): Promise<Settings> {
+  const local = await loadSettings();
+  const settings: Settings = {
+    ...data.settings,
+    inputs: { ...data.settings.inputs, ...local.inputs },
+  };
+  await clear();
+  await setMany([
+    [SETTINGS_KEY, plainCopy(settings)],
+    [SESSIONS_KEY, plainCopy(data.sessions)],
+    ...Object.entries(data.stats).map(([k, v]) => [k, plainCopy(v)] as [string, ItemStats]),
+  ]);
+  return settings;
 }

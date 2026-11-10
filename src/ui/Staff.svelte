@@ -7,7 +7,7 @@
     midi: WrittenMidi;
     pref?: AccidentalPref;
     /** 'hidden' keeps the note's space without drawing it (avoids layout jumps). */
-    kind?: 'normal' | 'ghost' | 'good' | 'bad' | 'accent' | 'hidden';
+    kind?: 'normal' | 'ghost' | 'good' | 'bad' | 'warn' | 'accent' | 'hidden';
     /** Text under the note, e.g. its name. */
     label?: string;
   }
@@ -91,6 +91,7 @@
       good: cssVar('--good'),
       bad: cssVar('--bad'),
       accent: cssVar('--accent'),
+      warn: cssVar('--warn'),
       hidden: 'transparent',
     };
     ctx.setFillStyle(ink);

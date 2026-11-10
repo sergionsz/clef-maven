@@ -3,9 +3,10 @@
   import { SessionEngine, type EngineState } from '../../drill/engine';
   import { KeyboardSource, type InputSource } from '../../drill/input';
   import { buildReadPool, type PoolItem } from '../../drill/modes';
-  import { RandomSelector } from '../../drill/selector';
+  import { AdaptiveSelector } from '../../drill/selector';
   import { summarize, type ResultSummary } from '../../drill/results';
-  import { saveSession } from '../../stats/store';
+  import { loadStats, saveSession, saveStats } from '../../stats/store';
+  import { masteredShare, updateStats, type ItemStats } from '../../stats/item-stats';
   import { app, startMic, tuning, updateSettings } from '../app.svelte';
   import Setup from './Setup.svelte';
   import Session from './Session.svelte';
@@ -19,6 +20,10 @@
   let bestStreak = $state(0);
   let stoppedEarly = $state(false);
   let keyboardOctave = $state<number | null>(null);
+  /** Share of the pool mastered after the session (0 to 1). */
+  let mastered = $state(0);
+  let poolKeys: string[] = [];
+  let stats: Record<string, ItemStats> = {};
 
   let engine: SessionEngine<PoolItem> | null = null;
   let keyboard: KeyboardSource | null = null;
@@ -57,9 +62,14 @@
       source = app.mic;
     }
 
+    stats = await loadStats('read');
+    poolKeys = pool.map((p) => p.key);
+    const rtTarget = app.settings.rtTargetMs;
+    let recorded = 0;
+
     const eng = new SessionEngine<PoolItem>({
       pool,
-      selector: new RandomSelector(),
+      selector: new AdaptiveSelector(stats, rtTarget),
       length: settings.length,
       timeLimitMs: settings.timeLimit * 1000,
       octaveLenient: settings.octaveLenient,
@@ -68,6 +78,17 @@
     cleanup.push(source.onEvent((e) => eng.input(e)));
     cleanup.push(
       eng.onChange((s) => {
+        // Record each finished attempt at once, so the selector adapts within the session.
+        for (; recorded < s.attempts.length; recorded++) {
+          const a = s.attempts[recorded]!;
+          const rec = updateStats(
+            stats[a.item.key],
+            { correct: a.result === 'correct', responseMs: a.responseMs, octaveSlip: a.octaveSlip },
+            Date.now(),
+          );
+          stats[a.item.key] = rec;
+          saveStats('read', a.item.key, rec);
+        }
         view = { ...s, attempts: [...s.attempts] };
         if (s.phase === 'done') finish(s);
       }),
@@ -83,6 +104,7 @@
     engine = null;
     summary = summarize(s.attempts);
     bestStreak = s.bestStreak;
+    mastered = masteredShare(poolKeys, stats, app.settings.rtTargetMs);
     screen = 'results';
     if (s.attempts.length > 0) {
       saveSession({
@@ -133,6 +155,7 @@
     {summary}
     {bestStreak}
     {stoppedEarly}
+    {mastered}
     names={app.settings.noteNames}
     onAgain={start}
     onSetup={() => (screen = 'setup')}
