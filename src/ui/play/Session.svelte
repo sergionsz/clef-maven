@@ -7,6 +7,7 @@
   import type { FretRange, Tuning } from '../../music/bass';
   import Staff, { type StaffNote } from '../Staff.svelte';
   import Fretboard, { type FretMark } from '../Fretboard.svelte';
+  import StringIcon from '../StringIcon.svelte';
 
   type Item = PoolItem & { string?: number; zone?: { min: number; max: number } };
 
@@ -174,7 +175,12 @@
   <div class="stage">
     {#if kind === 'name' && item}
       <div class="ask" class:good={view.phase === 'correct'}>
-        <div class="name">{nameOf(item.midi)}</div>
+        <div class="row">
+          <div class="name">{nameOf(item.midi)}</div>
+          {#if item.string !== undefined}
+            <StringIcon {tuning} string={item.string} {names} />
+          {/if}
+        </div>
         {#if item.string !== undefined}
           <div class="where">
             on the <strong>{stringName(item.string)}</strong> string{#if item.zone}, frets
@@ -222,6 +228,13 @@
       {marks}
       range={kind === 'name' && item?.zone ? item.zone : range}
       activeStrings={boardStrings}
+      focus={kind === 'name' && item?.string !== undefined
+        ? {
+            string: item.string,
+            min: item.zone?.min ?? range.min,
+            max: item.zone?.max ?? range.max,
+          }
+        : undefined}
       stringGap={kind === 'name' ? 36 : 30}
     />
   </div>
@@ -307,6 +320,12 @@
   .ask.good {
     background: color-mix(in srgb, var(--good) 18%, transparent);
     color: var(--text);
+  }
+  .ask .row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1.5rem;
   }
   .ask .name {
     font-size: clamp(4rem, 10vw, 7rem);

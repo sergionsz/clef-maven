@@ -36,6 +36,7 @@
     activeStrings,
     leftHanded = false,
     stringGap = 30,
+    focus,
     title,
   }: {
     tuning: Tuning;
@@ -47,6 +48,11 @@
     activeStrings?: readonly number[];
     leftHanded?: boolean;
     stringGap?: number;
+    /**
+     * A string to call out (a prompt): drawn thick and glowing in the accent colour along
+     * frets min to max (open strings included when min is 0); the other strings fade out.
+     */
+    focus?: { string: number; min: number; max: number };
     title?: string;
   } = $props();
 
@@ -56,7 +62,14 @@
   const strings = $derived(Array.from({ length: n }, (_, s) => s));
   const inlays = $derived(INLAYS.filter((f) => f <= fretCount));
   const x = (v: number) => L.mirror(v);
-  const isActive = (s: number) => !activeStrings || activeStrings.includes(s);
+  const isActive = (s: number) =>
+    focus ? s === focus.string : !activeStrings || activeStrings.includes(s);
+  const focusSpan = $derived.by(() => {
+    if (!focus) return null;
+    const a = focus.min > 0 ? L.fretX(focus.min - 1) : L.nutX - 30;
+    const b = L.fretX(Math.min(focus.max, fretCount));
+    return { x1: x(a), x2: x(b), y: L.stringY(focus.string) };
+  });
   // Low strings are drawn thicker, like real gauges.
   const gauge = (s: number) => 3.2 - (2 * s) / Math.max(1, n - 1);
 
@@ -122,16 +135,42 @@
     <line
       class="string"
       class:faint={!isActive(s)}
+      class:veryfaint={!!focus && !isActive(s)}
       x1={x(L.nutX)}
       x2={x(L.endX)}
       y1={L.stringY(s)}
       y2={L.stringY(s)}
       stroke-width={gauge(s)}
     />
-    <text class="stringname" x={x(L.nutX - 60)} y={L.stringY(s) + 5} class:faint={!isActive(s)}>
+    <text
+      class="stringname"
+      x={x(L.nutX - 60)}
+      y={L.stringY(s) + 5}
+      class:faint={!isActive(s)}
+      class:focused={focus?.string === s}
+    >
       {noteName(tuning.strings[s]!).replace(/-?\d+$/, '')}
     </text>
   {/each}
+
+  {#if focusSpan}
+    <line
+      class="focus-glow"
+      x1={focusSpan.x1}
+      x2={focusSpan.x2}
+      y1={focusSpan.y}
+      y2={focusSpan.y}
+      stroke-width={stringGap * 0.55}
+    />
+    <line
+      class="focus-line"
+      x1={focusSpan.x1}
+      x2={focusSpan.x2}
+      y1={focusSpan.y}
+      y2={focusSpan.y}
+      stroke-width="5"
+    />
+  {/if}
 
   {#each marks as m, i (i)}
     {@const cx = x(L.noteX(m.fret))}
@@ -171,6 +210,23 @@
   }
   .faint {
     opacity: 0.25;
+  }
+  .veryfaint {
+    opacity: 0.12;
+  }
+  .focus-glow {
+    stroke: var(--accent);
+    opacity: 0.3;
+    stroke-linecap: round;
+  }
+  .focus-line {
+    stroke: var(--accent);
+    stroke-linecap: round;
+  }
+  .stringname.focused {
+    fill: var(--accent);
+    font-size: 18px;
+    font-weight: 800;
   }
   .inlay {
     fill: var(--muted);
