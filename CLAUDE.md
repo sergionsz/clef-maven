@@ -3,6 +3,7 @@
 Browser app that shows a note, listens to a real bass, and scores what is played.
 The original plan is in `Bass Reading Trainer — Implementation Plan.md`; the course that is now
 the app's main path is in `Course plan.md` (it replaced two of the plan's M5 modes).
+Ideas for later are in `Ideas.md`.
 
 ## Stack
 
