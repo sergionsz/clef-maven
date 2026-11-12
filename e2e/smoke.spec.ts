@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 test('home loads and links to the input check', async ({ page }) => {
   await page.goto('/');
   await expect(
-    page.getByRole('heading', { name: 'Learn the fretboard, then the bass clef' }),
+    page.getByRole('heading', { name: 'Learn the fretboard and the bass clef' }),
   ).toBeVisible();
   await page.getByRole('link', { name: /input/i }).first().click();
   await expect(page.getByRole('heading', { name: 'Input check' })).toBeVisible();

@@ -102,8 +102,9 @@
     for (let m = lo; m <= hi; m++) {
       const w = toWritten(sounding(m));
       const natural = ![1, 3, 6, 8, 10].includes(pitchClass(m));
-      const sharp = stats[noteName(w, 'sharp')];
-      const flat = stats[noteName(w, 'flat')];
+      const prefix = mode === 'course' ? 'clef:' : '';
+      const sharp = stats[prefix + noteName(w, 'sharp')];
+      const flat = stats[prefix + noteName(w, 'flat')];
       if (!natural && !sharp && !flat) continue;
       const pref = !natural && flat && !sharp ? 'flats' : 'sharps';
       notes.push({ midi: w, pref, kind: HEAT_STAFF_KIND[heatOf(pitchStats(w), rt)] });
@@ -154,8 +155,8 @@
 {#if loaded && seen.length === 0}
   <div class="card empty">
     <p>No {mode === 'course' ? 'course' : MODES.read.label} practice recorded yet.</p>
-    <a class="primary-link" href={href(mode)}
-      >{mode === 'course' ? 'Start the course' : `Start ${MODES.read.label}`}</a
+    <a class="primary-link" href={href(mode === 'course' ? 'course-fretboard' : mode)}
+      >{mode === 'course' ? 'Start the fretboard course' : `Start ${MODES.read.label}`}</a
     >
   </div>
 {:else if loaded}
@@ -188,7 +189,7 @@
     <Fretboard tuning={t} {fretCount} leftHanded={app.settings.leftHanded} {marks} />
     <p class="muted small">
       {#if mode === 'course'}
-        From the fretboard stage: every spot you have practised. Hover a dot for details.
+        From the fretboard course: every spot you have practised. Hover a dot for details.
       {:else}
         The microphone cannot tell strings apart, so every position of the same pitch shares its
         colour. Hover a dot for details.
@@ -199,7 +200,7 @@
   <section class="card">
     <h2>On the staff</h2>
     {#if mode === 'course'}
-      <p class="muted small top">From the clef stage.</p>
+      <p class="muted small top">From the bass clef course.</p>
     {/if}
     {#each staffRows as row, i (i)}
       <Staff notes={row} scale={1.2} />

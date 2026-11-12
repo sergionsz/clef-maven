@@ -25,10 +25,6 @@ Research on bass and guitar (Abeßer and others) reports around 90% accuracy wit
 2. If they separate well: soft feedback ("✓ F, but that sounded like the A string") that does not count as a miss.
 3. Only if reliable: enforce it, or offer it as a setting.
 
-## Sharps and flats
-
-A layer of the course after the naturals (see `Course plan.md`).
-
 ## Polish (M6 of the original plan)
 
 Offline and installable, keyboard navigation, contrast, performance.

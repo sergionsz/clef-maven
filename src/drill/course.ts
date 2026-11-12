@@ -1,21 +1,33 @@
 /**
- * The course: one new prompt per level, reviewed alongside everything learned before.
- * Fretboard stage: natural notes at specific spots, growing outward from F on the D string.
- * Clef stage: natural notes on the staff, growing outward from the F between the clef's dots.
+ * Two separate courses, each one new prompt per level, reviewed alongside everything learned
+ * before in that course.
+ * Fretboard: note spots on the neck, growing outward from F on the D string.
+ * Bass clef: notes on the staff, growing outward from the F between the clef's dots.
+ * Each teaches the naturals first, then sharps and flats.
  * Pure; see "Course plan.md".
  */
 import type { Position, Tuning } from '../music/bass';
-import { noteName, pitchClass, sounding, type Letter, type SoundingMidi } from '../music/note';
-import { toWritten } from '../music/staff';
+import { displayName, noteName, pitchClass, sounding, type SoundingMidi } from '../music/note';
+import { toWritten, type AccidentalPref } from '../music/staff';
 import { mastery, type ItemStats } from '../stats/item-stats';
 import type { PoolItem } from './modes';
+import type { Selector } from './selector';
 
-export type Stage = 'fretboard' | 'clef';
+export type CourseId = 'fretboard' | 'clef';
+export const COURSE_IDS: CourseId[] = ['fretboard', 'clef'];
+/** Kept as an alias: an item's `stage` is the course it belongs to. */
+export type Stage = CourseId;
 
 /** A course prompt. */
 export interface CourseItem extends PoolItem {
   stage: Stage;
-  letter: Letter;
+  /** True in the sharps-and-flats part of the course. */
+  accidentals: boolean;
+  /**
+   * Spellings a prompt may use, picked at random each time it is shown (fretboard sharps and
+   * flats: "F♯" or "G♭" for the same spot). See SpellingSelector.
+   */
+  spellings?: AccidentalPref[];
   /** Fretboard stage: the string to play on. */
   string?: number;
   /**
@@ -28,11 +40,14 @@ export interface CourseItem extends PoolItem {
 export interface Level {
   index: number;
   stage: Stage;
+  accidentals: boolean;
   /** The prompt this level introduces. */
   item: CourseItem;
 }
 
-export const stageLabel = (s: Stage) => (s === 'fretboard' ? 'Fretboard' : 'Bass clef');
+export const courseLabel = (id: CourseId) => (id === 'fretboard' ? 'Fretboard' : 'Bass clef');
+/** Each course has two parts: naturals, then sharps and flats. */
+export const partLabel = (accidentals: boolean) => (accidentals ? 'Sharps and flats' : 'Naturals');
 
 /** Sounding F2: D string 3rd fret, written F3 (the line between the bass clef's dots). */
 export const START_PITCH = 41;
@@ -52,14 +67,17 @@ export function startString(tuning: Tuning): number {
   return best;
 }
 
-/** Every natural-note spot on the neck, nearest to F on the start string first. */
-export function fretboardPath(tuning: Tuning, fretCount: number): Position[] {
+/**
+ * Every natural-note spot on the neck (or every sharp/flat spot), nearest to F on the start
+ * string first.
+ */
+export function fretboardPath(tuning: Tuning, fretCount: number, accidentals = false): Position[] {
   const s0 = startString(tuning);
   const f0 = START_PITCH - tuning.strings[s0]!;
   const spots: Position[] = [];
   tuning.strings.forEach((open, string) => {
     for (let fret = 0; fret <= fretCount; fret++) {
-      if (isNatural(open + fret)) spots.push({ string, fret });
+      if (isNatural(open + fret) !== accidentals) spots.push({ string, fret });
     }
   });
   const key = (p: Position) => {
@@ -97,15 +115,41 @@ export function clefPath(tuning: Tuning, fretCount: number): SoundingMidi[] {
     .map(sounding);
 }
 
-const letterOf = (m: number) => noteName(m).replace(/-?\d+$/, '') as Letter;
+/**
+ * Every sharp/flat pitch the instrument can play, outward from F2 by semitones, below first;
+ * each pitch as its sharp spelling, then its flat spelling (F♯ and G♭ look different on the staff).
+ */
+export function clefAccidentalPath(
+  tuning: Tuning,
+  fretCount: number,
+): { midi: SoundingMidi; pref: AccidentalPref }[] {
+  const lo = Math.min(...tuning.strings);
+  const hi = Math.max(...tuning.strings) + fretCount;
+  const out: number[] = [];
+  for (let m = lo; m <= hi; m++) if (!isNatural(m)) out.push(m);
+  return out
+    .sort((a, b) => {
+      const da = a - START_PITCH;
+      const db = b - START_PITCH;
+      return Math.abs(da) - Math.abs(db) || da - db;
+    })
+    .flatMap((m) => [
+      { midi: sounding(m), pref: 'sharps' as const },
+      { midi: sounding(m), pref: 'flats' as const },
+    ]);
+}
+
+const letterOf = (m: number) => noteName(m).replace(/-?\d+$/, '');
 
 export function fretboardItem(tuning: Tuning, p: Position, fretCount = 24): CourseItem {
   const m = sounding(tuning.strings[p.string]! + p.fret);
   const twin = p.fret + 12 <= fretCount || p.fret - 12 >= 0;
+  const accidentals = !isNatural(m);
   return {
     key: `fb:${noteName(tuning.strings[p.string]!)}:${p.fret}`,
     stage: 'fretboard',
-    letter: letterOf(m),
+    accidentals,
+    ...(accidentals ? { spellings: ['sharps', 'flats'] as AccidentalPref[] } : {}),
     string: p.string,
     position: p,
     zone: twin ? (p.fret < 12 ? { min: 0, max: 11 } : { min: 12, max: fretCount }) : undefined,
@@ -116,24 +160,66 @@ export function fretboardItem(tuning: Tuning, p: Position, fretCount = 24): Cour
   };
 }
 
-export function clefItem(m: SoundingMidi): CourseItem {
+export function clefItem(m: SoundingMidi, pref: AccidentalPref = 'sharps'): CourseItem {
   return {
-    key: `clef:${noteName(toWritten(m))}`,
+    key: `clef:${noteName(toWritten(m), pref === 'flats' ? 'flat' : 'sharp')}`,
     stage: 'clef',
-    letter: letterOf(m),
+    accidentals: !isNatural(m),
     midi: m,
     targets: [m],
     written: toWritten(m),
-    pref: 'sharps',
+    pref,
   };
 }
 
-export function courseLevels(tuning: Tuning, fretCount: number): Level[] {
-  const items = [
-    ...fretboardPath(tuning, fretCount).map((p) => fretboardItem(tuning, p, fretCount)),
-    ...clefPath(tuning, fretCount).map(clefItem),
-  ];
-  return items.map((item, index) => ({ index, stage: item.stage, item }));
+/** A course's levels: its naturals, then its sharps and flats. */
+export function courseLevels(tuning: Tuning, fretCount: number, id: CourseId): Level[] {
+  const spots = (acc: boolean) =>
+    fretboardPath(tuning, fretCount, acc).map((p) => fretboardItem(tuning, p, fretCount));
+  const items =
+    id === 'fretboard'
+      ? [...spots(false), ...spots(true)]
+      : [
+          ...clefPath(tuning, fretCount).map((m) => clefItem(m)),
+          ...clefAccidentalPath(tuning, fretCount).map(({ midi, pref }) => clefItem(midi, pref)),
+        ];
+  return items.map((item, index) => ({
+    index,
+    stage: item.stage,
+    accidentals: item.accidentals,
+    item,
+  }));
+}
+
+/**
+ * The note a prompt asks for, without octave: "F", "F♯/G♭" (a fretboard spot with two names),
+ * or "G♭3" on the staff.
+ */
+export function courseNoteName(item: CourseItem, names: 'letters' | 'solfege' = 'letters') {
+  if (item.stage === 'clef') {
+    return displayName(item.written, { names, prefer: item.pref === 'flats' ? 'flat' : 'sharp' });
+  }
+  const one = (prefer: 'sharp' | 'flat') =>
+    displayName(item.midi, { names, prefer, octave: false });
+  return item.spellings ? `${one('sharp')}/${one('flat')}` : one('sharp');
+}
+
+/**
+ * Wraps a selector so prompts with several spellings show one of them at random each time
+ * (same stats key either way).
+ */
+export class SpellingSelector<T extends CourseItem> implements Selector<T> {
+  constructor(
+    private inner: Selector<T>,
+    private random: () => number = Math.random,
+  ) {}
+
+  next(pool: readonly T[], recent: readonly string[]): T {
+    const item = this.inner.next(pool, recent);
+    const sp = item.spellings;
+    if (!sp?.length) return item;
+    return { ...item, pref: sp[Math.min(sp.length - 1, Math.floor(this.random() * sp.length))]! };
+  }
 }
 
 /** Everything in play at a level: its new prompt plus every earlier one (for review). */
@@ -141,19 +227,46 @@ export function levelPool(levels: Level[], index: number): CourseItem[] {
   return levels.slice(0, index + 1).map((l) => l.item);
 }
 
+/** Each course's level: an index into courseLevels() for that course. */
 export interface CourseState {
-  version: 2;
-  /** Index into courseLevels(): the level whose prompt is being learned. */
-  level: number;
+  version: 3;
+  fretboard: number;
+  clef: number;
 }
 
-export const initialCourse = (): CourseState => ({ version: 2, level: 0 });
+export const initialCourse = (): CourseState => ({ version: 3, fretboard: 0, clef: 0 });
 
-/** Validates stored state. Version 1 (regions and note sets) restarts at 0; see migrateV1Stats. */
-export function migrateCourse(raw: unknown, levelCount: number): CourseState {
-  const r = (raw ?? {}) as Partial<{ version: number; level: number }>;
-  if (r.version !== 2 || !Number.isInteger(r.level)) return initialCourse();
-  return { version: 2, level: Math.min(Math.max(0, r.level!), Math.max(0, levelCount - 1)) };
+const clampLevel = (n: unknown, count: number) =>
+  Number.isInteger(n) ? Math.min(Math.max(0, n as number), Math.max(0, count - 1)) : 0;
+
+/**
+ * Validates stored state. Version 2 was one combined course (fretboard naturals, then clef
+ * naturals): a level in the clef part means the fretboard naturals were done. Version 1
+ * (regions and note sets) restarts at 0; see migrateV1Stats.
+ */
+export function migrateCourse(raw: unknown, tuning: Tuning, fretCount: number): CourseState {
+  const r = (raw ?? {}) as Partial<{ version: number; level: number } & CourseState>;
+  const fbCount = courseLevels(tuning, fretCount, 'fretboard').length;
+  const clefCount = courseLevels(tuning, fretCount, 'clef').length;
+  if (r.version === 3) {
+    return {
+      version: 3,
+      fretboard: clampLevel(r.fretboard, fbCount),
+      clef: clampLevel(r.clef, clefCount),
+    };
+  }
+  if (r.version === 2 && Number.isInteger(r.level)) {
+    const fbNat = fretboardPath(tuning, fretCount).length;
+    const level = Math.max(0, r.level!);
+    return level < fbNat
+      ? { version: 3, fretboard: level, clef: 0 }
+      : {
+          version: 3,
+          fretboard: clampLevel(fbNat, fbCount),
+          clef: clampLevel(level - fbNat, clefCount),
+        };
+  }
+  return initialCourse();
 }
 
 export const isV1Course = (raw: unknown) =>
@@ -209,18 +322,18 @@ export type CourseEvent = { kind: 'level-complete'; learned: CourseItem; next: L
 
 /** After an attempt: once the level's new prompt is mastered, move to the next level. */
 export function advance(
-  state: CourseState,
+  current: number,
   levels: Level[],
   stats: Record<string, ItemStats>,
   rtTargetMs: number,
-): { state: CourseState; event: CourseEvent | null } {
-  const level = levels[state.level];
+): { level: number; event: CourseEvent | null } {
+  const level = levels[current];
   if (!level || mastery(stats[level.item.key], rtTargetMs) !== 'mastered') {
-    return { state, event: null };
+    return { level: current, event: null };
   }
-  const next = levels[state.level + 1] ?? null;
+  const next = levels[current + 1] ?? null;
   return {
-    state: next ? { version: 2, level: next.index } : state,
+    level: next ? next.index : current,
     event: { kind: 'level-complete', learned: level.item, next },
   };
 }

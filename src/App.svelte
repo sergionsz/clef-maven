@@ -32,7 +32,11 @@
   </nav>
 </header>
 
-<main class:wide={['gallery', 'read', 'course', 'progress'].includes(router.route)}>
+<main
+  class:wide={['gallery', 'read', 'course-fretboard', 'course-clef', 'progress'].includes(
+    router.route,
+  )}
+>
   {#if !app.loaded}
     <p class="muted">Loading…</p>
   {:else if router.route === 'check'}
@@ -43,8 +47,10 @@
     <Gallery />
   {:else if router.route === 'read'}
     <Drill mode="read" />
-  {:else if router.route === 'course'}
-    <Course />
+  {:else if router.route === 'course-fretboard' || router.route === 'course-clef'}
+    {#key router.route}
+      <Course id={router.route === 'course-clef' ? 'clef' : 'fretboard'} />
+    {/key}
   {:else if router.route === 'progress'}
     <Progress />
   {:else if router.route === 'settings'}

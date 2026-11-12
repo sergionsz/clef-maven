@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   advance,
+  clefAccidentalPath,
   clefPath,
+  courseNoteName,
   courseLevels,
   firstUnmastered,
   fretboardPath,
@@ -10,9 +12,11 @@ import {
   levelPool,
   migrateCourse,
   migrateV1Stats,
+  SpellingSelector,
+  type CourseItem,
   startString,
 } from '../src/drill/course';
-import { SpacedSelector } from '../src/drill/selector';
+import { RandomSelector, SpacedSelector } from '../src/drill/selector';
 import { TUNINGS } from '../src/music/bass';
 import { noteName } from '../src/music/note';
 import { toWritten } from '../src/music/staff';
@@ -65,7 +69,7 @@ describe('fretboard path', () => {
 
 describe('fretboard prompts with a twin 12 frets away', () => {
   it('name the half of the neck; unique spots do not', () => {
-    const levels = courseLevels(t, 20);
+    const levels = courseLevels(t, 20, 'fretboard');
     const byKey = (k: string) => levels.find((l) => l.item.key === k)!.item;
     expect(byKey('fb:G2:2').zone).toEqual({ min: 0, max: 11 }); // A also at fret 14
     expect(byKey('fb:G2:14').zone).toEqual({ min: 12, max: 20 });
@@ -86,33 +90,104 @@ describe('clef path', () => {
   });
 });
 
-describe('levels and advancing', () => {
-  const levels = courseLevels(t, 20);
+describe('sharps and flats', () => {
+  const fb = courseLevels(t, 20, 'fretboard');
+  const clef = courseLevels(t, 20, 'clef');
+  const fbNat = fretboardPath(t, 20).length;
+  const clefNat = clefPath(t, 20).length;
 
-  it('fretboard levels first, then clef; each adds one prompt', () => {
+  it('fretboard spots: every sharp/flat spot once, growing from F on the D string', () => {
+    const path = fretboardPath(t, 20, true);
+    expect(path).toHaveLength(4 * 21 - fbNat);
+    expect(path.every((p) => noteName(t.strings[p.string]! + p.fret).includes('#'))).toBe(true);
+    // F#/Gb (fret 4) and D#/Eb (fret 1) on the D string first.
+    expect(path.slice(0, 2).map(label)).toEqual(['D4:F#2', 'D1:D#2']);
+  });
+
+  it('clef: each pitch as sharp then flat, outward from F, below first', () => {
+    const path = clefAccidentalPath(t, 20).map(({ midi, pref }) =>
+      noteName(toWritten(midi), pref === 'flats' ? 'flat' : 'sharp'),
+    );
+    expect(path.slice(0, 6)).toEqual(['F#3', 'Gb3', 'D#3', 'Eb3', 'G#3', 'Ab3']);
+    expect(path).toHaveLength(2 * (63 - 28 + 1 - clefNat));
+  });
+
+  it('come after the naturals in each course', () => {
+    expect(fb.slice(0, fbNat).every((l) => !l.accidentals)).toBe(true);
+    const a = fb[fbNat]!;
+    expect(a).toMatchObject({ stage: 'fretboard', accidentals: true });
+    expect(a.item.key).toBe('fb:D2:4');
+    expect(courseNoteName(a.item)).toBe('F♯/G♭');
+    expect(clef.slice(0, clefNat).every((l) => !l.accidentals)).toBe(true);
+    const c = clef[clefNat]!;
+    expect(c).toMatchObject({ stage: 'clef', accidentals: true });
+    expect(c.item.key).toBe('clef:F#3');
+    expect(clef[c.index + 1]!.item.key).toBe('clef:Gb3');
+    expect(courseNoteName(clef[c.index + 1]!.item)).toBe('G♭3');
+    expect(new Set(clef.map((l) => l.item.key)).size).toBe(clef.length);
+  });
+
+  it('a fretboard spot is prompted as either spelling, with one stats key', () => {
+    const item = fb[fbNat]!.item;
+    const sel = new SpellingSelector(new RandomSelector<CourseItem>(), rng(3));
+    const prefs = new Set<string>();
+    for (let i = 0; i < 50; i++) {
+      const x = sel.next([item], []);
+      expect(x.key).toBe('fb:D2:4');
+      prefs.add(x.pref);
+    }
+    expect(prefs).toEqual(new Set(['sharps', 'flats']));
+    // Naturals and clef items keep their own spelling.
+    const gb = clef.find((l) => l.item.key === 'clef:Gb3')!.item;
+    expect(sel.next([gb], []).pref).toBe('flats');
+  });
+});
+
+describe('levels and advancing', () => {
+  const levels = courseLevels(t, 20, 'fretboard');
+  const clef = courseLevels(t, 20, 'clef');
+  const fbNat = fretboardPath(t, 20).length;
+
+  it('two separate courses; each level adds one prompt of its own kind', () => {
     expect(levels[0]!.item.key).toBe('fb:D2:3');
-    const firstClef = fretboardPath(t, 20).length;
-    expect(levels[firstClef - 1]!.stage).toBe('fretboard');
-    expect(levels[firstClef]!.stage).toBe('clef');
-    expect(levels[firstClef]!.item.key).toBe('clef:F3');
+    expect(levels.every((l) => l.stage === 'fretboard')).toBe(true);
+    expect(clef[0]!.item.key).toBe('clef:F3');
+    expect(clef.every((l) => l.stage === 'clef')).toBe(true);
     expect(levelPool(levels, 2).map((i) => i.key)).toEqual(['fb:D2:3', 'fb:D2:2', 'fb:D2:5']);
+    expect(levelPool(clef, 1).map((i) => i.key)).toEqual(['clef:F3', 'clef:E3']);
   });
 
   it('advances once the new prompt is mastered', () => {
     const stats: Record<string, ItemStats> = {};
-    expect(advance(initialCourse(), levels, stats, 2000).event).toBeNull();
+    expect(advance(0, levels, stats, 2000).event).toBeNull();
     stats['fb:D2:3'] = mastered();
-    const r = advance(initialCourse(), levels, stats, 2000);
-    expect(r.state.level).toBe(1);
+    const r = advance(0, levels, stats, 2000);
+    expect(r.level).toBe(1);
     expect(r.event).toMatchObject({ kind: 'level-complete', learned: { key: 'fb:D2:3' } });
   });
 
-  it('state migration: v1 or junk restarts, v2 is clamped', () => {
+  it('state migration: v1 or junk restarts, v3 is clamped', () => {
     expect(isV1Course({ version: 1, level: 3, introduced: 2 })).toBe(true);
-    expect(migrateCourse({ version: 1, level: 3, introduced: 2 }, levels.length)).toEqual(
-      initialCourse(),
-    );
-    expect(migrateCourse({ version: 2, level: 999 }, levels.length).level).toBe(levels.length - 1);
+    expect(migrateCourse({ version: 1, level: 3, introduced: 2 }, t, 20)).toEqual(initialCourse());
+    expect(migrateCourse('junk', t, 20)).toEqual(initialCourse());
+    expect(migrateCourse({ version: 3, fretboard: 999, clef: 4 }, t, 20)).toEqual({
+      version: 3,
+      fretboard: levels.length - 1,
+      clef: 4,
+    });
+  });
+
+  it('the combined course (v2) splits: a clef level means the fretboard naturals were done', () => {
+    expect(migrateCourse({ version: 2, level: 7 }, t, 20)).toEqual({
+      version: 3,
+      fretboard: 7,
+      clef: 0,
+    });
+    expect(migrateCourse({ version: 2, level: fbNat + 3 }, t, 20)).toEqual({
+      version: 3,
+      fretboard: fbNat, // the first sharp/flat spot
+      clef: 3,
+    });
   });
 
   it('v1 stats carry over to spots, and the course resumes at the first unmastered level', () => {
@@ -128,7 +203,7 @@ describe('levels and advancing', () => {
 });
 
 describe('spaced selector', () => {
-  const levels = courseLevels(t, 20);
+  const levels = courseLevels(t, 20, 'fretboard');
   const pool = levelPool(levels, 9); // 10 prompts, the last is new
   const newKey = levels[9]!.item.key;
   const stats: Record<string, ItemStats> = {};

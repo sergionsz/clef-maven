@@ -114,6 +114,8 @@ export interface SessionRecord {
   mode: ModeId | 'course';
   /** Course level index, for course sessions. */
   level?: number;
+  /** Which course, for course sessions (missing in records from the combined course). */
+  course?: 'fretboard' | 'clef';
   at: number;
   durationMs: number;
   total: number;

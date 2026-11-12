@@ -1,5 +1,13 @@
 export type Route =
-  'home' | 'check' | 'record' | 'gallery' | 'read' | 'course' | 'progress' | 'settings';
+  | 'home'
+  | 'check'
+  | 'record'
+  | 'gallery'
+  | 'read'
+  | 'course-fretboard'
+  | 'course-clef'
+  | 'progress'
+  | 'settings';
 
 function parse(hash: string): Route {
   const path = hash.replace(/^#/, '') || '/';
@@ -7,7 +15,9 @@ function parse(hash: string): Route {
   if (path === '/dev/record') return 'record';
   if (path === '/dev/gallery') return 'gallery';
   if (path === '/play/read') return 'read';
-  if (path === '/course') return 'course';
+  // '/course' was the single combined course; it now opens the fretboard course.
+  if (path === '/course' || path === '/course/fretboard') return 'course-fretboard';
+  if (path === '/course/clef') return 'course-clef';
   if (path === '/progress') return 'progress';
   if (path === '/settings') return 'settings';
   return 'home';
@@ -27,7 +37,8 @@ const PATHS: Record<Route, string> = {
   record: '#/dev/record',
   gallery: '#/dev/gallery',
   read: '#/play/read',
-  course: '#/course',
+  'course-fretboard': '#/course/fretboard',
+  'course-clef': '#/course/clef',
   progress: '#/progress',
   settings: '#/settings',
 };

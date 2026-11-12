@@ -7,13 +7,18 @@
   import type { SessionLength, TimeLimit } from '../../drill/modes';
   import {
     advance,
+    courseLabel,
     courseLevels,
+    courseNoteName,
     firstUnmastered,
     isV1Course,
     levelPool,
     migrateCourse,
     migrateV1Stats,
-    stageLabel,
+    initialCourse,
+    partLabel,
+    SpellingSelector,
+    type CourseId,
     type CourseItem,
     type CourseState,
     type Level,
@@ -30,12 +35,15 @@
   import Fretboard, { type FretMark } from '../Fretboard.svelte';
   import Staff, { type StaffNote } from '../Staff.svelte';
 
+  let { id }: { id: CourseId } = $props();
+
   type Screen = 'overview' | 'session' | 'results';
   let screen = $state<Screen>('overview');
   let error = $state('');
   let loaded = $state(false);
 
-  let course = $state<CourseState>({ version: 2, level: 0 });
+  /** Both courses' levels; this page shows and changes only `id`. */
+  let course = $state<CourseState>(initialCourse());
   let stats: Record<string, ItemStats> = {};
   /** Bumped whenever stats change, so derived views recompute. */
   let statsTick = $state(0);
@@ -46,7 +54,6 @@
   let view = $state.raw<EngineState<CourseItem> | null>(null);
   let pool = $state.raw<CourseItem[]>([]);
   let summary = $state.raw<ResultSummary<CourseItem> | null>(null);
-  let sessionStage = $state<Level['stage']>('fretboard');
   let bestStreak = $state(0);
   let stoppedEarly = $state(false);
   let keyboardOctave = $state<number | null>(null);
@@ -61,12 +68,30 @@
   const rt = $derived(app.settings.rtTargetMs);
   const names = $derived(app.settings.noteNames);
   const fretCount = $derived(app.settings.fretCount);
-  const levels = $derived(courseLevels(t, fretCount));
-  const current = $derived(levels[course.level] ?? levels[0]!);
+  const levels = $derived(courseLevels(t, fretCount, id));
+  const level = $derived(course[id]);
+  const current = $derived(levels[level] ?? levels[0]!);
+  const other = $derived<CourseId>(id === 'fretboard' ? 'clef' : 'fretboard');
   const opts = $derived(app.settings.courseOptions);
   const allStrings = $derived(t.strings.map((_, i) => i));
-  const fbTotal = $derived(levels.filter((l) => l.stage === 'fretboard').length);
-  const learned = $derived(levels.slice(0, course.level));
+  /** Progress through each part of the course: naturals, then sharps and flats. */
+  const parts = $derived(
+    [false, true].map((acc) => {
+      const ls = levels.filter((l) => l.accidentals === acc);
+      return {
+        label: partLabel(acc),
+        unit: id === 'fretboard' ? 'spots' : 'notes',
+        total: ls.length,
+        done: ls.filter((l) => l.index < level).length,
+      };
+    }),
+  );
+  const learned = $derived(levels.slice(0, level));
+
+  function setLevel(n: number) {
+    course = { ...course, [id]: n };
+    saveCourse(course);
+  }
 
   onMount(async () => {
     const [raw, s] = await Promise.all([loadCourseRaw(), loadStats('course')]);
@@ -79,12 +104,15 @@
           saveStats('course', k, v);
         }
       }
-      course = { version: 2, level: firstUnmastered(levels, stats, rt) };
+      const resume = (c: CourseId) => firstUnmastered(courseLevels(t, fretCount, c), stats, rt);
+      course = { version: 3, fretboard: resume('fretboard'), clef: resume('clef') };
       saveCourse(course);
     } else {
-      course = migrateCourse(raw, levels.length);
+      course = migrateCourse(raw, t, fretCount);
+      // Older versions are rewritten in the current shape.
+      if ((raw as { version?: number } | null)?.version !== 3) saveCourse(course);
     }
-    jumpTarget = course.level;
+    jumpTarget = course[id];
     statsTick++;
     loaded = true;
     if (app.autoStart) {
@@ -102,13 +130,19 @@
   const nameOf = (m: number) => displayName(m, { names, octave: false });
   const stringName = (i: number) => nameOf(t.strings[i]!);
 
-  /** "E on the D string (2nd fret)" or "E on the staff". */
+  /** "E on the D string (fret 2)", "F♯/G♭ on the D string (fret 4)" or "G♭3 on the staff". */
   function describe(item: CourseItem): string {
     if (item.stage === 'fretboard' && item.position) {
       const f = item.position.fret;
-      return `${nameOf(item.midi)} on the ${stringName(item.position.string)} string (${f === 0 ? 'open' : `fret ${f}`})`;
+      return `${courseNoteName(item, names)} on the ${stringName(item.position.string)} string (${f === 0 ? 'open' : `fret ${f}`})`;
     }
-    return `${displayName(item.written, { names })} on the staff`;
+    return `${courseNoteName(item, names)} on the staff`;
+  }
+
+  /** Announcement when the course moves from naturals to sharps and flats. */
+  function partIntro(next: Level): string {
+    const where = id === 'fretboard' ? 'on the fretboard' : 'on the staff';
+    return `Every natural ${where} is learned! Now sharps and flats: ${describe(next.item)}`;
   }
 
   function announce(text: string) {
@@ -128,8 +162,8 @@
   /** Starts a session on the current level, or a review of everything learned. */
   async function start(review: boolean) {
     error = '';
-    reviewing = review && course.level > 0;
-    const items = reviewing ? levelPool(levels, course.level - 1) : levelPool(levels, course.level);
+    reviewing = review && level > 0;
+    const items = reviewing ? levelPool(levels, level - 1) : levelPool(levels, level);
 
     let source: InputSource;
     if (app.settings.practiceInput === 'keyboard') {
@@ -148,14 +182,13 @@
     }
 
     pool = items;
-    sessionStage = reviewing ? 'fretboard' : current.stage;
     const selector = new SpacedSelector<CourseItem>(stats, rt, () =>
-      reviewing ? null : (levels[course.level]?.item.key ?? null),
+      reviewing ? null : (levels[course[id]]?.item.key ?? null),
     );
     let recorded = 0;
     const eng = new SessionEngine<CourseItem>({
       pool: items,
-      selector,
+      selector: new SpellingSelector(selector),
       length: opts.length,
       timeLimitMs: opts.timeLimit * 1000,
       octaveLenient: false,
@@ -196,23 +229,20 @@
     statsTick++;
     if (reviewing) return;
 
-    const r = advance(course, levels, stats, rt);
+    const r = advance(course[id], levels, stats, rt);
     if (!r.event) return;
-    course = r.state;
-    jumpTarget = course.level;
-    saveCourse(course);
+    setLevel(r.level);
+    jumpTarget = r.level;
     if (!r.event.next) {
-      announce('Course complete: every note is learned!');
+      announce(`${courseLabel(id)} course complete: every note is learned!`);
       return;
     }
-    const stageChange = r.event.next.stage !== r.event.learned.stage;
     announce(
-      stageChange
-        ? `The whole fretboard is learned! Now the bass clef: ${describe(r.event.next.item)}`
+      r.event.next.accidentals && !r.event.learned.accidentals
+        ? partIntro(r.event.next)
         : `Learned: ${describe(r.event.learned)}. New: ${describe(r.event.next.item)}`,
     );
-    sessionStage = r.event.next.stage;
-    pool = levelPool(levels, course.level);
+    pool = levelPool(levels, r.level);
     eng.setPool(pool);
   }
 
@@ -226,7 +256,8 @@
       saveSession({
         version: 1,
         mode: 'course',
-        level: course.level,
+        course: id,
+        level,
         at: Date.now(),
         durationMs: performance.now() - s.startedAt,
         total: summary.total,
@@ -243,9 +274,8 @@
     engine?.stop();
   }
 
-  async function jump() {
-    course = { version: 2, level: jumpTarget };
-    await saveCourse(course);
+  function jump() {
+    setLevel(jumpTarget);
   }
 
   // ---- Overview maps ----
@@ -254,9 +284,9 @@
     void statsTick;
     const marks: FretMark[] = [];
     for (const l of levels) {
-      if (l.stage !== 'fretboard' || !l.item.position || l.index > course.level) continue;
+      if (!l.item.position || l.index > level) continue;
       const s = stats[l.item.key];
-      const isNew = l.index === course.level;
+      const isNew = l.index === level;
       const heat = heatOf(s, rt);
       marks.push({
         ...l.item.position,
@@ -279,17 +309,18 @@
   const staffNotes = $derived.by((): StaffNote[] => {
     void statsTick;
     return levels
-      .filter((l) => l.stage === 'clef' && l.index <= course.level)
+      .filter((l) => l.stage === 'clef' && l.index <= level)
       .map((l) => l.item)
       .sort((a, b) => a.midi - b.midi)
       .map((item) => ({
         midi: item.written,
+        pref: item.pref,
         kind:
           item.key === current.item.key ? 'accent' : HEAT_STAFF_KIND[heatOf(stats[item.key], rt)],
       }));
   });
 
-  const reviewCount = $derived(Math.max(0, course.level));
+  const reviewCount = $derived(Math.max(0, level));
   const learnedMastered = $derived.by(() => {
     void statsTick;
     return learned.filter((l) => mastery(stats[l.item.key], rt) === 'mastered').length;
@@ -345,7 +376,9 @@
         {#if reviewing}
           <span class="lvl-name">Review · {pool.length} learned notes</span>
         {:else}
-          <span class="lvl-name">Level {course.level + 1} · {stageLabel(current.stage)}</span>
+          <span class="lvl-name"
+            >{courseLabel(id)} · Level {level + 1} · {partLabel(current.accidentals)}</span
+          >
           <span class="muted">New: <strong>{describe(current.item)}</strong></span>
           {#if reviewCount}<span class="muted">+ {reviewCount} to review</span>{/if}
         {/if}
@@ -354,7 +387,7 @@
   </Session>
 {:else if screen === 'results' && summary}
   <Results
-    display={sessionStage === 'fretboard' ? 'positions' : 'staff'}
+    display={id === 'fretboard' ? 'positions' : 'staff'}
     tuning={t}
     {fretCount}
     leftHanded={app.settings.leftHanded}
@@ -368,22 +401,30 @@
 {:else if loaded}
   <div class="head">
     <div>
-      <h1>Course</h1>
+      <h1>{courseLabel(id)} course</h1>
       <p class="muted">
-        One new note at a time, with everything you've learned coming back for review. First the
-        fretboard, then the bass clef.
+        {#if id === 'fretboard'}
+          Learn where every note is on the neck: a note name and a string, play it.
+        {:else}
+          Learn to read the bass clef: a note on the staff, play it anywhere on the neck.
+        {/if}
+        One new note at a time, with everything you've learned coming back for review; naturals first,
+        then sharps and flats.
+        <a href={href(id === 'fretboard' ? 'course-clef' : 'course-fretboard')}
+          >{courseLabel(other)} course</a
+        >
       </p>
     </div>
     <button class="primary start" onclick={() => start(false)} disabled={app.starting}>
-      {app.starting ? 'Starting…' : course.level === 0 ? 'Start' : 'Continue'}
+      {app.starting ? 'Starting…' : level === 0 ? 'Start' : 'Continue'}
     </button>
   </div>
   {#if error}<p class="bad">{error}</p>{/if}
 
   <section class="card now">
     <div class="now-head">
-      <span class="lvl-name">Level {course.level + 1} of {levels.length}</span>
-      <span class="muted">{stageLabel(current.stage)}</span>
+      <span class="lvl-name">Level {level + 1} of {levels.length}</span>
+      <span class="muted">{partLabel(current.accidentals)}</span>
     </div>
     <p class="new">New note: <strong>{describe(current.item)}</strong></p>
     <p class="muted small">
@@ -394,39 +435,31 @@
       The next note opens once this one is mastered: 5 tries, 90% right, under {rt / 1000} s.
     </p>
     <div class="bars">
-      <div>
-        <span class="muted small">Fretboard</span>
-        <div class="bar">
-          <div style:width="{(Math.min(course.level, fbTotal) / fbTotal) * 100}%"></div>
+      {#each parts as p (p.label)}
+        <div>
+          <span class="muted small">{p.label}</span>
+          <div class="bar"><div style:width="{(p.done / p.total) * 100}%"></div></div>
+          <span class="small">{p.done} / {p.total} {p.unit}</span>
         </div>
-        <span class="small">{Math.min(course.level, fbTotal)} / {fbTotal} spots</span>
-      </div>
-      <div>
-        <span class="muted small">Bass clef</span>
-        <div class="bar">
-          <div
-            style:width="{(Math.max(0, course.level - fbTotal) / (levels.length - fbTotal)) * 100}%"
-          ></div>
-        </div>
-        <span class="small"
-          >{Math.max(0, course.level - fbTotal)} / {levels.length - fbTotal} notes</span
-        >
-      </div>
+      {/each}
     </div>
   </section>
 
-  <section class="card">
-    <h2>Fretboard so far</h2>
-    <Fretboard tuning={t} {fretCount} leftHanded={app.settings.leftHanded} marks={fbMarks} />
-    <p class="muted small">
-      Learned spots are coloured by how well you know them; the new one is marked "?".
-    </p>
-  </section>
-
-  {#if staffNotes.length}
+  {#if id === 'fretboard'}
+    <section class="card">
+      <h2>Fretboard so far</h2>
+      <Fretboard tuning={t} {fretCount} leftHanded={app.settings.leftHanded} marks={fbMarks} />
+      <p class="muted small">
+        Learned spots are coloured by how well you know them; the new one is marked "?".
+      </p>
+    </section>
+  {:else}
     <section class="card">
       <h2>Bass clef so far</h2>
       <Staff notes={staffNotes} scale={1.3} />
+      <p class="muted small">
+        Learned notes are coloured by how well you know them; the new one is highlighted.
+      </p>
     </section>
   {/if}
 
@@ -484,7 +517,7 @@
     <section class="card options">
       <h2>Review and jump</h2>
       <div>
-        <button onclick={() => start(true)} disabled={course.level === 0}>
+        <button onclick={() => start(true)} disabled={level === 0}>
           Review learned notes only
         </button>
         <p class="muted small">Practise what you know without a new note.</p>
@@ -495,12 +528,12 @@
           <select bind:value={jumpTarget}>
             {#each levels as l (l.index)}
               <option value={l.index}
-                >{l.index + 1}. {stageLabel(l.stage)}: {describe(l.item)}</option
+                >{l.index + 1}. {partLabel(l.accidentals)}: {describe(l.item)}</option
               >
             {/each}
           </select>
         </label>
-        <button onclick={jump} disabled={jumpTarget === course.level}>Go</button>
+        <button onclick={jump} disabled={jumpTarget === level}>Go</button>
       </div>
       <p class="muted small">
         Jumping back makes that the new note again; jumping ahead treats every earlier note as
