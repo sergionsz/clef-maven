@@ -99,10 +99,16 @@
     <h2>{MODES.read.label}</h2>
     <p class="muted">{MODES.read.description} You choose the strings and frets.</p>
   </a>
+  <a class="card mode" href={href('tune')}>
+    <h2>Tuner</h2>
+    <p class="muted">
+      Tune your bass before you practise, with the same microphone the drills use.
+    </p>
+  </a>
   <a class="card mode" href={href('check')}>
     <h2>Input check</h2>
     <p class="muted">
-      {calibrated ? 'Tuner, level meter and calibration.' : 'Not calibrated yet: start here.'}
+      {calibrated ? 'Level meter and calibration.' : 'Not calibrated yet: start here.'}
     </p>
   </a>
 </div>

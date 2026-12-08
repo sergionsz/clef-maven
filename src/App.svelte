@@ -4,6 +4,7 @@
   import { router, href } from './ui/router.svelte';
   import Home from './ui/Home.svelte';
   import InputCheck from './ui/InputCheck.svelte';
+  import Tuner from './ui/Tuner.svelte';
   import Record from './dev/Record.svelte';
   import Gallery from './dev/Gallery.svelte';
   import Drill from './ui/play/Drill.svelte';
@@ -23,6 +24,7 @@
     {#if app.mic}
       <span class="live" title={app.mic.deviceLabel}>● listening</span>
     {/if}
+    <a href={href('tune')} aria-current={router.route === 'tune' ? 'page' : undefined}>Tuner</a>
     <a href={href('progress')} aria-current={router.route === 'progress' ? 'page' : undefined}
       >Progress</a
     >
@@ -41,6 +43,8 @@
     <p class="muted">Loading…</p>
   {:else if router.route === 'check'}
     <InputCheck />
+  {:else if router.route === 'tune'}
+    <Tuner />
   {:else if router.route === 'record'}
     <Record />
   {:else if router.route === 'gallery'}

@@ -24,7 +24,8 @@ No backend. Ask before adding dependencies beyond those in the plan.
 - `src/audio/`: plain TS, no Svelte. `capture.worklet.ts` posts 1024-sample blocks;
   `analyzer.ts` (ring buffer, 4096 window, 1024 hop) runs `detector.ts` (gate, pitchy,
   octave check) then `stabilizer.ts` (onsets to `NoteEvent`s). `mic.ts` wires the browser
-  side and maps times onto `performance.now()`.
+  side and maps times onto `performance.now()`. `tuner.ts` smooths detector frames into a tuner
+  reading (median of recent frames, nearest open string, held briefly after the note dies).
 - `src/music/`: plain TS. `note.ts` (MIDI, names), `bass.ts` (tunings, positions),
   `staff.ts` (written pitch, staff position, ledger lines, VexFlow keys).
 - `src/drill/`: plain TS. `input.ts` (`InputSource`; `Mic` and `KeyboardSource` implement it),
@@ -38,7 +39,7 @@ No backend. Ask before adding dependencies beyond those in the plan.
   merging spellings). `src/stats/store.ts`: IndexedDB keys `settings:v1`, `sessions:v1`,
   `stats:v1:<mode>:<item>`; every object versioned with a migration; JSON export/import.
 - `src/ui/`: Svelte screens; `app.svelte.ts` holds shared state. Hash routes:
-  `#/`, `#/check`, `#/course/fretboard`, `#/course/clef` (`#/course` opens the fretboard), `#/play/read`, `#/progress`, `#/settings`, `#/dev/record`, `#/dev/gallery`. `?debug` shows the detector overlay.
+  `#/`, `#/check`, `#/tune`, `#/course/fretboard`, `#/course/clef` (`#/course` opens the fretboard), `#/play/read`, `#/progress`, `#/settings`, `#/dev/record`, `#/dev/gallery`. `?debug` shows the detector overlay.
   `Staff.svelte` (VexFlow; takes `WrittenMidi`; colours read from CSS variables, re-rendered
   on theme change) and `Fretboard.svelte` (hand-written SVG; geometry in
   `fretboard-geometry.ts`; low string at the bottom; open-string marks left of the nut).
