@@ -31,8 +31,9 @@ No backend. Ask before adding dependencies beyond those in the plan.
 - `src/drill/`: plain TS. `input.ts` (`InputSource`; `Mic` and `KeyboardSource` implement it),
   `engine.ts` (session state machine; inject `EngineDeps` for a fake clock in tests),
   `course.ts` (two separate courses, `fretboard` and `clef`, each one prompt per level, naturals
-  then sharps/flats: `courseLevels(tuning, frets, id)`, `fretboardPath`, `clefPath`,
-  `clefAccidentalPath`, `levelPool`, `advance`, `SpellingSelector`, v1/v2 migration), `modes.ts` (free-practice
+  then sharps/flats; the fretboard goes box by box, frets 0–4, 5–12, then the rest (`fretBoxes`):
+  `courseLevels(tuning, frets, id)`, `fretboardPath`, `clefPath`,
+  `clefAccidentalPath`, `levelPool`, `advance`, `SpellingSelector`, v1/v2/v3 migration), `modes.ts` (free-practice
   mode `read`: settings, defaults, `buildReadPool`), `selector.ts` (`RandomSelector`,
   `AdaptiveSelector` which reads the stats object live), `results.ts` (session summary).
 - `src/stats/item-stats.ts`: pure per-item maths (EMA update, mastery, selection weight,
@@ -73,7 +74,7 @@ No backend. Ask before adding dependencies beyond those in the plan.
 - Stats keys: Read and play = written note ("F#3", namespace `read`); course =
   `fb:<open string>:<fret>` (one key for both names of a sharp/flat spot) or
   `clef:<written note>` (spelled, so `clef:F#3` and `clef:Gb3` differ) (namespace `course`). Course positions
-  are stored under `course:v1` as `{ version: 3, fretboard, clef }`.
+  are stored under `course:v1` as `{ version: 4, fretboard, clef }`.
 
 - Correct: the answer stays up for `settings.holdCorrectMs` (default 1.5 s). Wrong: ghost note, prompt stays; 2 misses or the time
   limit reveal the answer for 2 s and count as missed.

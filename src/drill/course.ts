@@ -1,7 +1,8 @@
 /**
  * Two separate courses, each one new prompt per level, reviewed alongside everything learned
  * before in that course.
- * Fretboard: note spots on the neck, growing outward from F on the D string.
+ * Fretboard: note spots on the neck, box by box (frets 0-4, 5-12, then the rest), growing
+ * outward from F on the D string inside each box.
  * Bass clef: notes on the staff, growing outward from the F between the clef's dots.
  * Each teaches the naturals first, then sharps and flats.
  * Pure; see "Course plan.md".
@@ -43,7 +44,21 @@ export interface Level {
   accidentals: boolean;
   /** The prompt this level introduces. */
   item: CourseItem;
+  /** Fretboard course: the fret box this level belongs to. */
+  box?: FretBox;
 }
+
+/** A range of frets the fretboard course covers before moving up the neck. */
+export interface FretBox {
+  min: number;
+  max: number;
+}
+
+export const boxLabel = (b: FretBox) => `frets ${b.min}–${b.max}`;
+
+/** "Naturals", or on the fretboard "Naturals, frets 0–4". */
+export const levelPart = (l: Level) =>
+  l.box ? `${partLabel(l.accidentals)}, ${boxLabel(l.box)}` : partLabel(l.accidentals);
 
 export const courseLabel = (id: CourseId) => (id === 'fretboard' ? 'Fretboard' : 'Bass clef');
 /** Each course has two parts: naturals, then sharps and flats. */
@@ -68,10 +83,35 @@ export function startString(tuning: Tuning): number {
 }
 
 /**
- * Every natural-note spot on the neck (or every sharp/flat spot), nearest to F on the start
- * string first.
+ * The fretboard course's boxes. Frets 0-4 first: with strings a fourth apart, every pitch in
+ * that box sits in exactly one place, so no note has to be told apart from a twin (fret 5
+ * repeats the next open string). Then up to the octave, then the rest of the neck.
+ */
+export function fretBoxes(fretCount: number): FretBox[] {
+  return [
+    { min: 0, max: 4 },
+    { min: 5, max: 12 },
+    { min: 13, max: fretCount },
+  ]
+    .map((b) => ({ min: b.min, max: Math.min(b.max, fretCount) }))
+    .filter((b) => b.min <= b.max);
+}
+
+export const boxOf = (boxes: FretBox[], fret: number) =>
+  boxes.find((b) => fret >= b.min && fret <= b.max)!;
+
+/**
+ * Every natural-note spot on the neck (or every sharp/flat spot): box by box (see fretBoxes),
+ * and inside a box nearest to F on the start string first.
  */
 export function fretboardPath(tuning: Tuning, fretCount: number, accidentals = false): Position[] {
+  const boxes = fretBoxes(fretCount);
+  const box = (p: Position) => boxes.indexOf(boxOf(boxes, p.fret));
+  return nearestFirst(tuning, fretCount, accidentals).sort((a, b) => box(a) - box(b));
+}
+
+/** Spots nearest to F on the start string first, over the whole neck (no boxes). */
+function nearestFirst(tuning: Tuning, fretCount: number, accidentals: boolean): Position[] {
   const s0 = startString(tuning);
   const f0 = START_PITCH - tuning.strings[s0]!;
   const spots: Position[] = [];
@@ -174,6 +214,7 @@ export function clefItem(m: SoundingMidi, pref: AccidentalPref = 'sharps'): Cour
 
 /** A course's levels: its naturals, then its sharps and flats. */
 export function courseLevels(tuning: Tuning, fretCount: number, id: CourseId): Level[] {
+  const boxes = fretBoxes(fretCount);
   const spots = (acc: boolean) =>
     fretboardPath(tuning, fretCount, acc).map((p) => fretboardItem(tuning, p, fretCount));
   const items =
@@ -188,6 +229,7 @@ export function courseLevels(tuning: Tuning, fretCount: number, id: CourseId): L
     stage: item.stage,
     accidentals: item.accidentals,
     item,
+    ...(item.position ? { box: boxOf(boxes, item.position.fret) } : {}),
   }));
 }
 
@@ -229,42 +271,61 @@ export function levelPool(levels: Level[], index: number): CourseItem[] {
 
 /** Each course's level: an index into courseLevels() for that course. */
 export interface CourseState {
-  version: 3;
+  version: 4;
   fretboard: number;
   clef: number;
 }
 
-export const initialCourse = (): CourseState => ({ version: 3, fretboard: 0, clef: 0 });
+export const initialCourse = (): CourseState => ({ version: 4, fretboard: 0, clef: 0 });
 
 const clampLevel = (n: unknown, count: number) =>
   Number.isInteger(n) ? Math.min(Math.max(0, n as number), Math.max(0, count - 1)) : 0;
 
 /**
- * Validates stored state. Version 2 was one combined course (fretboard naturals, then clef
- * naturals): a level in the clef part means the fretboard naturals were done. Version 1
- * (regions and note sets) restarts at 0; see migrateV1Stats.
+ * Version 3's fretboard level, in the order it used (no fret boxes), as a level of the boxed
+ * order: the first spot the player had not been introduced to yet.
+ */
+function unboxedToBoxed(old: number, tuning: Tuning, fretCount: number): number {
+  const legacy = [
+    ...nearestFirst(tuning, fretCount, false),
+    ...nearestFirst(tuning, fretCount, true),
+  ];
+  const seen = new Set(legacy.slice(0, old).map((p) => `${p.string}:${p.fret}`));
+  const levels = courseLevels(tuning, fretCount, 'fretboard');
+  const i = levels.findIndex(
+    (l) => !seen.has(`${l.item.position!.string}:${l.item.position!.fret}`),
+  );
+  return i < 0 ? Math.max(0, levels.length - 1) : i;
+}
+
+/**
+ * Validates stored state. Version 3 ordered the fretboard spots without fret boxes: the level
+ * becomes the first spot not yet introduced in the boxed order. Version 2 was one combined
+ * course (fretboard naturals, then clef naturals): a level in the clef part means the fretboard
+ * naturals were done. Version 1 (regions and note sets) restarts at 0; see migrateV1Stats.
  */
 export function migrateCourse(raw: unknown, tuning: Tuning, fretCount: number): CourseState {
-  const r = (raw ?? {}) as Partial<{ version: number; level: number } & CourseState>;
+  const r = (raw ?? {}) as Partial<{
+    version: number;
+    level: number;
+    fretboard: number;
+    clef: number;
+  }>;
   const fbCount = courseLevels(tuning, fretCount, 'fretboard').length;
   const clefCount = courseLevels(tuning, fretCount, 'clef').length;
-  if (r.version === 3) {
-    return {
-      version: 3,
-      fretboard: clampLevel(r.fretboard, fbCount),
-      clef: clampLevel(r.clef, clefCount),
-    };
-  }
+  const v4 = (fretboard: unknown, clef: unknown): CourseState => ({
+    version: 4,
+    fretboard: clampLevel(fretboard, fbCount),
+    clef: clampLevel(clef, clefCount),
+  });
+  const fromV3 = (fretboard: unknown, clef: unknown) =>
+    v4(unboxedToBoxed(clampLevel(fretboard, fbCount), tuning, fretCount), clef);
+  if (r.version === 4) return v4(r.fretboard, r.clef);
+  if (r.version === 3) return fromV3(r.fretboard, r.clef);
   if (r.version === 2 && Number.isInteger(r.level)) {
     const fbNat = fretboardPath(tuning, fretCount).length;
     const level = Math.max(0, r.level!);
-    return level < fbNat
-      ? { version: 3, fretboard: level, clef: 0 }
-      : {
-          version: 3,
-          fretboard: clampLevel(fbNat, fbCount),
-          clef: clampLevel(level - fbNat, clefCount),
-        };
+    return level < fbNat ? fromV3(level, 0) : fromV3(fbNat, level - fbNat);
   }
   return initialCourse();
 }

@@ -9,7 +9,7 @@
     courseLevels,
     courseNoteName,
     migrateCourse,
-    partLabel,
+    levelPart,
     type CourseId,
     type CourseState,
   } from '../drill/course';
@@ -84,7 +84,7 @@
       </div>
       {#if c.level}
         <p class="muted small">
-          Level {c.level.index + 1} of {c.levels.length} · {partLabel(c.level.accidentals)} · new note:
+          Level {c.level.index + 1} of {c.levels.length} · {levelPart(c.level)} · new note:
           {c.next}
         </p>
       {/if}

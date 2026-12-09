@@ -64,7 +64,8 @@ test('the bass clef course is separate: staff prompts only, its own level', asyn
   const session = page.locator('.session');
   const seen = new Set<number>();
   let shown: string | null = null;
-  for (let i = 0; i < 10; i++) {
+  // Four prompts: mastering D3 takes five tries, so the level cannot move on mid-loop.
+  for (let i = 0; i < 4; i++) {
     shown = await waitForPrompt(page, shown);
     // Never a fretboard prompt in the clef course.
     await expect(session).toHaveClass(/prompt-staff/);
@@ -87,7 +88,7 @@ test('fretboard course: sharps and flats come after the naturals, named either w
   await page.goto('/#/course/fretboard');
   await page.getByRole('button', { name: 'Computer keyboard' }).click();
   await page.getByLabel('Go to level').selectOption({
-    label: '51. Sharps and flats: F♯/G♭ on the D string (fret 4)',
+    label: '51. Sharps and flats, frets 0–4: F♯/G♭ on the D string (fret 4)',
   });
   await page.getByRole('button', { name: 'Go', exact: true }).click();
   await expect(page.locator('.now .new')).toHaveText('New note: F♯/G♭ on the D string (fret 4)');

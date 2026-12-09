@@ -6,7 +6,9 @@ import {
   courseNoteName,
   courseLevels,
   firstUnmastered,
+  fretBoxes,
   fretboardPath,
+  levelPart,
   initialCourse,
   isV1Course,
   levelPool,
@@ -39,8 +41,36 @@ const label = (p: { string: number; fret: number }) =>
 describe('fretboard path', () => {
   const path = fretboardPath(t, 20);
 
-  it('starts with F on the D string, then E and G on the same string', () => {
-    expect(path.slice(0, 3).map(label)).toEqual(['D3:F2', 'D2:E2', 'D5:G2']);
+  it('starts with F on the D string, then E on the same string, then C on the A string', () => {
+    expect(path.slice(0, 3).map(label)).toEqual(['D3:F2', 'D2:E2', 'A3:C2']);
+  });
+
+  it('covers frets 0-4 first, where every pitch sits in one place, then up to 12', () => {
+    const boxes = fretBoxes(20);
+    expect(boxes).toEqual([
+      { min: 0, max: 4 },
+      { min: 5, max: 12 },
+      { min: 13, max: 20 },
+    ]);
+    const first = path.filter((p) => p.fret <= 4);
+    expect(path.slice(0, first.length)).toEqual(first);
+    expect(first).toHaveLength(12); // E F G, A B C, D E F, G A B
+    const pitches = first.map((p) => t.strings[p.string]! + p.fret);
+    expect(new Set(pitches).size).toBe(pitches.length);
+    // A on the D string (7th fret) waits for the second box.
+    expect(path.findIndex((p) => label(p) === 'D7:A2')).toBeGreaterThanOrEqual(12);
+    const second = path.slice(12).filter((p) => p.fret <= 12);
+    expect(path.slice(12, 12 + second.length)).toEqual(second);
+    const levels = courseLevels(t, 20, 'fretboard');
+    expect(levelPart(levels[0]!)).toBe('Naturals, frets 0–4');
+    expect(levelPart(levels[12]!)).toBe('Naturals, frets 5–12');
+  });
+
+  it('fret boxes fit short necks', () => {
+    expect(fretBoxes(12)).toEqual([
+      { min: 0, max: 4 },
+      { min: 5, max: 12 },
+    ]);
   });
 
   it('grows as a patch: nearby strings before far up the neck', () => {
@@ -153,7 +183,7 @@ describe('levels and advancing', () => {
     expect(levels.every((l) => l.stage === 'fretboard')).toBe(true);
     expect(clef[0]!.item.key).toBe('clef:F3');
     expect(clef.every((l) => l.stage === 'clef')).toBe(true);
-    expect(levelPool(levels, 2).map((i) => i.key)).toEqual(['fb:D2:3', 'fb:D2:2', 'fb:D2:5']);
+    expect(levelPool(levels, 2).map((i) => i.key)).toEqual(['fb:D2:3', 'fb:D2:2', 'fb:A1:3']);
     expect(levelPool(clef, 1).map((i) => i.key)).toEqual(['clef:F3', 'clef:E3']);
   });
 
@@ -166,25 +196,34 @@ describe('levels and advancing', () => {
     expect(r.event).toMatchObject({ kind: 'level-complete', learned: { key: 'fb:D2:3' } });
   });
 
-  it('state migration: v1 or junk restarts, v3 is clamped', () => {
+  it('state migration: v1 or junk restarts, v4 is clamped', () => {
     expect(isV1Course({ version: 1, level: 3, introduced: 2 })).toBe(true);
     expect(migrateCourse({ version: 1, level: 3, introduced: 2 }, t, 20)).toEqual(initialCourse());
     expect(migrateCourse('junk', t, 20)).toEqual(initialCourse());
-    expect(migrateCourse({ version: 3, fretboard: 999, clef: 4 }, t, 20)).toEqual({
-      version: 3,
+    expect(migrateCourse({ version: 4, fretboard: 999, clef: 4 }, t, 20)).toEqual({
+      version: 4,
       fretboard: levels.length - 1,
       clef: 4,
     });
   });
 
+  it('v3 (no fret boxes) resumes at the first spot not yet introduced', () => {
+    // v3's first 7 levels: F, E, G (D string 5th fret), C, open D, B (A string), A (G string).
+    const r = migrateCourse({ version: 3, fretboard: 7, clef: 2 }, t, 20);
+    expect(r.clef).toBe(2);
+    const before = levels.slice(0, r.fretboard).map((l) => l.item.key);
+    expect(before).toEqual(['fb:D2:3', 'fb:D2:2', 'fb:A1:3', 'fb:D2:0', 'fb:A1:2', 'fb:G2:2']);
+    expect(levels[r.fretboard]!.item.key).toBe('fb:G2:4'); // B on the G string: new
+    // Every natural introduced: straight to the first sharp/flat spot.
+    expect(migrateCourse({ version: 3, fretboard: fbNat, clef: 0 }, t, 20).fretboard).toBe(fbNat);
+  });
+
   it('the combined course (v2) splits: a clef level means the fretboard naturals were done', () => {
-    expect(migrateCourse({ version: 2, level: 7 }, t, 20)).toEqual({
-      version: 3,
-      fretboard: 7,
-      clef: 0,
-    });
+    expect(migrateCourse({ version: 2, level: 7 }, t, 20)).toEqual(
+      migrateCourse({ version: 3, fretboard: 7, clef: 0 }, t, 20),
+    );
     expect(migrateCourse({ version: 2, level: fbNat + 3 }, t, 20)).toEqual({
-      version: 3,
+      version: 4,
       fretboard: fbNat, // the first sharp/flat spot
       clef: 3,
     });

@@ -17,6 +17,8 @@
     migrateV1Stats,
     initialCourse,
     partLabel,
+    levelPart,
+    boxLabel,
     SpellingSelector,
     type CourseId,
     type CourseItem,
@@ -105,12 +107,12 @@
         }
       }
       const resume = (c: CourseId) => firstUnmastered(courseLevels(t, fretCount, c), stats, rt);
-      course = { version: 3, fretboard: resume('fretboard'), clef: resume('clef') };
+      course = { version: 4, fretboard: resume('fretboard'), clef: resume('clef') };
       saveCourse(course);
     } else {
       course = migrateCourse(raw, t, fretCount);
       // Older versions are rewritten in the current shape.
-      if ((raw as { version?: number } | null)?.version !== 3) saveCourse(course);
+      if ((raw as { version?: number } | null)?.version !== 4) saveCourse(course);
     }
     jumpTarget = course[id];
     statsTick++;
@@ -240,7 +242,9 @@
     announce(
       r.event.next.accidentals && !r.event.learned.accidentals
         ? partIntro(r.event.next)
-        : `Learned: ${describe(r.event.learned)}. New: ${describe(r.event.next.item)}`,
+        : r.event.next.box && r.event.next.box.min !== levels[r.event.next.index - 1]?.box?.min
+          ? `Every spot in ${boxLabel(levels[r.event.next.index - 1]!.box!)} is learned! Moving up to ${boxLabel(r.event.next.box)}: ${describe(r.event.next.item)}`
+          : `Learned: ${describe(r.event.learned)}. New: ${describe(r.event.next.item)}`,
     );
     pool = levelPool(levels, r.level);
     eng.setPool(pool);
@@ -376,9 +380,7 @@
         {#if reviewing}
           <span class="lvl-name">Review · {pool.length} learned notes</span>
         {:else}
-          <span class="lvl-name"
-            >{courseLabel(id)} · Level {level + 1} · {partLabel(current.accidentals)}</span
-          >
+          <span class="lvl-name">{courseLabel(id)} · Level {level + 1} · {levelPart(current)}</span>
           <span class="muted">New: <strong>{describe(current.item)}</strong></span>
           {#if reviewCount}<span class="muted">+ {reviewCount} to review</span>{/if}
         {/if}
@@ -424,7 +426,7 @@
   <section class="card now">
     <div class="now-head">
       <span class="lvl-name">Level {level + 1} of {levels.length}</span>
-      <span class="muted">{partLabel(current.accidentals)}</span>
+      <span class="muted">{levelPart(current)}</span>
     </div>
     <p class="new">New note: <strong>{describe(current.item)}</strong></p>
     <p class="muted small">
@@ -527,9 +529,7 @@
           Go to level
           <select bind:value={jumpTarget}>
             {#each levels as l (l.index)}
-              <option value={l.index}
-                >{l.index + 1}. {partLabel(l.accidentals)}: {describe(l.item)}</option
-              >
+              <option value={l.index}>{l.index + 1}. {levelPart(l)}: {describe(l.item)}</option>
             {/each}
           </select>
         </label>
